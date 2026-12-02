@@ -39,10 +39,21 @@ class DecisionEngine:
         ]
 
     def _load_knowledge_base(self) -> str:
+        try:
+            from utils.runtime_paths import resolve_data_file
+
+            kb = resolve_data_file("knowledge-base.md")
+            if kb is not None:
+                with open(kb, "r", encoding="utf-8") as f:
+                    return f.read()
+        except Exception:
+            pass
         kb_path = os.path.join(
             os.path.dirname(__file__), "..", "data", "knowledge-base.md"
         )
-        with open(kb_path, "r") as f:
+        if not os.path.isfile(kb_path):
+            return ""
+        with open(kb_path, "r", encoding="utf-8") as f:
             return f.read()
 
     def search_knowledge_base(self, query: str) -> str:

@@ -5,6 +5,7 @@
 # =========================================================
 
 from typing import Dict, Any, Optional
+from tools.actions import execute_action
 from utils.confidence_calculator import ConfidenceCalculator
 from utils.decision_explainer import DecisionExplainer
 
@@ -37,16 +38,75 @@ class ResultFormatter:
             )
 
             decision_type = base_result.get("decision", "ask_clarification")
-            confidence = ConfidenceCalculator.validate_confidence(
+            calc_confidence = ConfidenceCalculator.validate_confidence(
                 confidence_data.get("confidence", 0.5)
             )
+            policy_applied = base_result.get("policy_applied", "standard_policy")
 
-            # TASK 1: Safe inference control
-            if inferred and confidence < 0.7:
+            # Preserve actual DecisionEngine confidence while honoring inference penalty
+            engine_conf = base_result.get("confidence")
+            if base_result.get("status") == "failed":
+                confidence = 0.0
+            elif isinstance(engine_conf, (int, float)) and engine_conf > 0:
+                validated_engine_conf = ConfidenceCalculator.validate_confidence(float(engine_conf))
+                if inferred and policy_applied != "fraud_detection_policy":
+                    inf_penalty = float(confidence_data.get("confidence_breakdown", {}).get("inference_penalty", 0.0))
+                    confidence = ConfidenceCalculator.validate_confidence(round(validated_engine_conf + inf_penalty, 2))
+                else:
+                    confidence = round(validated_engine_conf, 2)
+            else:
+                confidence = calc_confidence
+
+            actions = list(base_result.get("actions") or [])
+            reasoning_steps = list(base_result.get("reasoning_steps") or [])
+
+            # TASK 1: Safe inference control (never downgrade fraud/escalation decisions)
+            downgraded = False
+            if inferred and min(confidence, calc_confidence) < 0.7 and decision_type not in ("escalate", "ask", "ask_clarification"):
                 decision_type = "ask_clarification"
+                policy_applied = "standard_policy"
                 update_reason = "Insufficient confidence due to inferred order. Clarification required before decision."
+                downgraded = True
+                reasoning_steps.append(
+                    "Decision downgraded to ask_clarification due to low confidence on inferred order (prior tentative action suppressed)"
+                )
             else:
                 update_reason = base_result.get("reason", "")
+
+            if decision_type in ("ask", "ask_clarification"):
+                had_prior_actions = bool(actions)
+                clar_actions = [
+                    a for a in actions
+                    if isinstance(a, dict) and a.get("action") in ("ask", "ask_clarification")
+                ]
+                if clar_actions:
+                    actions = clar_actions
+                elif downgraded or had_prior_actions:
+                    class _ClarDecision:
+                        def __init__(self, conf: float, reason_text: str):
+                            self.confidence = conf
+                            self.reason = reason_text
+
+                    clar_res = execute_action(
+                        decision_type,
+                        {"ticket_id": base_result.get("ticket_id")},
+                        customer,
+                        order,
+                        _ClarDecision(confidence, update_reason),
+                    )
+                    actions = [{"action": decision_type, "result": clar_res}]
+                else:
+                    actions = []
+
+            breakdown = confidence_data.get("confidence_breakdown", {})
+            confidence_reason = ConfidenceCalculator._generate_confidence_reason(
+                confidence,
+                breakdown.get("data_completeness", 0.0),
+                breakdown.get("policy_clarity", 0.0),
+                breakdown.get("risk_penalty", 0.0),
+                breakdown.get("inference_penalty", 0.0),
+                inferred,
+            )
 
             explanation = DecisionExplainer.explain_decision(
                 decision_type,
@@ -54,9 +114,9 @@ class ResultFormatter:
                 customer.get("tier", "standard") if customer else "standard",
                 confidence,
                 inferred,
-                base_result.get("policy_applied", "standard_policy"),
+                policy_applied,
                 order.get("status") if order else None,
-                order.get("return_deadline") if order else None,
+                product.get("return_window_days", 0) if product else 0,
                 product.get("warranty_months", 0) if product else 0
             )
 
@@ -67,31 +127,69 @@ class ResultFormatter:
                 confidence
             )
 
-            reasoning_steps = base_result.get("reasoning_steps", [])
             # TASK 2 & 6: Add inference transparency to reasoning
             if inferred:
                 if "Order inferred from recent purchase due to missing product details" not in reasoning_steps:
                     reasoning_steps = ["Order inferred from recent purchase due to missing product details"] + reasoning_steps
 
+            action_status = ResultFormatter._derive_action_status(actions, decision_type, base_result.get("status"))
+            if downgraded:
+                requires_escalation = False
+            else:
+                requires_escalation = bool(base_result.get("escalated", False)) or decision_type == "escalate"
+
             formatted = {
+                "ticket_id": base_result.get("ticket_id"),
+                "status": base_result.get("status", "completed"),
                 "decision_type": decision_type,
                 "confidence": confidence,
-                "confidence_reason": confidence_data.get("confidence_reason", ""),
-                "confidence_breakdown": confidence_data.get("confidence_breakdown", {}),
-                "policy_applied": base_result.get("policy_applied", "standard_policy"),
-                "reason": update_reason if (inferred and confidence < 0.7) else base_result.get("reason", ""),
+                "confidence_reason": confidence_reason,
+                "confidence_breakdown": breakdown,
+                "policy_applied": policy_applied,
+                "reason": update_reason,
                 "reasoning_steps": reasoning_steps,
                 "inferred": inferred,
                 "inference_used": inferred,
                 "explanation": explanation,
                 "alternatives": alternatives if demo_mode else "",
-                "requires_escalation": base_result.get("escalated", False)
+                "requires_escalation": requires_escalation,
+                "actions": actions,
+                "action_status": action_status,
+                "tools_used": base_result.get("tools_used", []),
+                "processing_time_ms": base_result.get("processing_time_ms"),
+                "fraud_details": base_result.get("fraud_details"),
+                "error": base_result.get("error"),
             }
 
             return formatted
 
-        except Exception as e:
+        except Exception:
             return ResultFormatter._safe_fallback(inferred)
+
+    @staticmethod
+    def _derive_action_status(actions: list, decision_type: str, ticket_status: Optional[str]) -> str:
+        if ticket_status == "failed":
+            return "failed"
+        if decision_type in ("ask", "ask_clarification"):
+            return "pending"
+        if actions:
+            last_action = actions[-1]
+            if isinstance(last_action, dict):
+                res = last_action.get("result")
+                if isinstance(res, dict):
+                    if res.get("success") is False or res.get("status") == "failed":
+                        return "failed"
+                    if res.get("action_status"):
+                        return str(res["action_status"])
+                    if res.get("status"):
+                        return str(res["status"])
+        if decision_type == "escalate":
+            return "recommended"
+        if decision_type in ("ask", "ask_clarification"):
+            return "pending"
+        if decision_type == "reply":
+            return "drafted"
+        return "simulated"
 
     @staticmethod
     def _safe_fallback(inferred: bool = False) -> Dict[str, Any]:
@@ -113,7 +211,10 @@ class ResultFormatter:
             "inference_used": inferred,
             "explanation": "System encountered uncertainty. Escalating to agent for clarification.",
             "alternatives": "",
-            "requires_escalation": False
+            "requires_escalation": False,
+            "actions": [],
+            "action_status": "pending",
+            "status": "fallback",
         }
 
     @staticmethod

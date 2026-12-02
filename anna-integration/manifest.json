@@ -1,0 +1,42 @@
+{
+  "schema": 4,
+  "required_executas": [
+    {
+      "tool_id": "bundled:care-support"
+    }
+  ],
+  "system_prompt_addendum": "When assisting with customer support tickets, returns, cancellations, shipping inquiries, or policy checks, invoke the care_support tool provided by the bundled CARE Customer Support Executa. Pass the customer's natural-language message plus verified customer_email or customer_id (and order_id if provided). Never invent customer records, confidence scores, or completed transactions: always preserve CARE's returned decision, policy_applied, and action_status (simulated, recommended, drafted, or pending).",
+  "tags": [
+    "customer-support",
+    "autonomous-resolution",
+    "policy-engine"
+  ],
+  "ui": {
+    "bundle": {
+      "format": "static-spa",
+      "entry": "index.html",
+      "external_origins": []
+    },
+    "views": [
+      {
+        "name": "main",
+        "title": "CARE Customer Support",
+        "default": true,
+        "default_size": {
+          "w": 640,
+          "h": 620
+        },
+        "min_size": {
+          "w": 360,
+          "h": 340
+        }
+      }
+    ],
+    "csp_overrides": {},
+    "state_merge": "last_writer_wins"
+  },
+  "dev": {
+    "seed_storage": {},
+    "user_id": 1
+  }
+}

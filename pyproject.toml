@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "care-engine"
+version = "1.0.0"
+description = "CARE (Customer Autonomous Resolution Engine) shared Python core and policy engine"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.setuptools]
+packages = ["agent", "tools", "utils"]
+py-modules = ["decision_engine"]

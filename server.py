@@ -42,14 +42,27 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# ─── CORS (allow all origins for hackathon demo) ─────────────
+# ─── CORS (restricted to configured frontend/dev origins) ──────
+
+_DEFAULT_CORS_ORIGINS = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5180",
+    "http://127.0.0.1:5180",
+]
+_env_origins = os.environ.get("CARE_CORS_ORIGINS", "").strip()
+_ALLOWED_ORIGINS = (
+    [o.strip() for o in _env_origins.split(",") if o.strip()]
+    if _env_origins
+    else _DEFAULT_CORS_ORIGINS
+)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 # ─── Request / Response Models ───────────────────────────────
@@ -76,6 +89,7 @@ class FraudDetails(BaseModel):
 
 
 class ProcessResponse(BaseModel):
+    ticket_id: Optional[str] = None
     decision_type: Optional[str] = None
     confidence: Optional[float] = None
     confidence_reason: Optional[str] = None
@@ -89,6 +103,8 @@ class ProcessResponse(BaseModel):
     alternatives: Optional[str] = None
     requires_escalation: Optional[bool] = None
     fraud_details: Optional[FraudDetails] = None
+    actions: Optional[list] = None
+    action_status: Optional[str] = None
     error: Optional[str] = None
     status: Optional[str] = None
 
@@ -173,35 +189,59 @@ async def process_ticket(request: ProcessRequest):
             "intent": parsed.get("intent"),
         })
 
-        # Resolve customer
-        customer = None
-        inferred = False
+        # Validate & resolve customer (never substitute an unknown/missing customer with demo C001)
+        clean_email = email.strip() if isinstance(email, str) and email.strip() else None
+        clean_customer_id = customer_id.strip() if isinstance(customer_id, str) and customer_id.strip() else None
 
-        if email:
-            customer = get_customer_by_email(email)
-        elif customer_id:
-            customer = get_customer_by_id(customer_id)
+        if not clean_email and not clean_customer_id:
+            return ProcessResponse(
+                decision_type="ask",
+                confidence=0.5,
+                policy_applied="identity_validation",
+                reason="Customer identification is required. Please provide a registered email address or customer ID.",
+                explanation="To verify your account and check order eligibility, please enter your registered email address or customer ID.",
+                requires_escalation=False,
+                action_status="pending",
+                status="needs_info",
+            )
 
-        # If no customer found, still process with inference
+        is_valid, validation_error = validate_user_input(clean_email, clean_customer_id)
+        if not is_valid:
+            return ProcessResponse(
+                decision_type="ask",
+                confidence=0.5,
+                policy_applied="identity_validation",
+                reason="Customer account could not be verified. Please provide a valid registered email or customer ID.",
+                explanation="No matching customer account was found for the provided identification.",
+                requires_escalation=False,
+                action_status="pending",
+                error=validation_error.replace("ERROR: ", ""),
+                status="customer_not_found",
+            )
+
+        customer = get_customer_by_email(clean_email) if clean_email else get_customer_by_id(clean_customer_id)
         if not customer:
-            # Use a default customer for demo purposes when email not matched
-            customer = get_customer_by_id("C001")  # fallback demo customer
-            if not customer:
-                return ProcessResponse(
-                    decision_type="ask",
-                    confidence=0.5,
-                    reason="Customer not found. Please provide a valid email or customer ID.",
-                    status="needs_info",
-                )
+            return ProcessResponse(
+                decision_type="ask",
+                confidence=0.5,
+                policy_applied="identity_validation",
+                reason="Customer not found. Please provide a valid email or customer ID.",
+                requires_escalation=False,
+                action_status="pending",
+                error="Customer not found",
+                status="customer_not_found",
+            )
 
         logger.log("CUSTOMER", "Customer resolved", {"customer_id": customer.get("customer_id")})
 
         # Find relevant order
         product_hint = parsed.get("product_hint")
+        explicit_order_id = parsed.get("order_id_hint")
         order, order_inferred = find_relevant_order(
             customer.get("customer_id"),
             product_hint,
             allow_inference=True,
+            explicit_order_id=explicit_order_id,
         )
 
         if order:
@@ -235,6 +275,7 @@ async def process_ticket(request: ProcessRequest):
 
         # Map to response
         return ProcessResponse(
+            ticket_id=result.get("ticket_id"),
             decision_type=result.get("decision_type"),
             confidence=result.get("confidence"),
             confidence_reason=result.get("confidence_reason"),
@@ -258,18 +299,23 @@ async def process_ticket(request: ProcessRequest):
                 fraud_score=result.get("fraud_details", {}).get("fraud_score"),
                 fraud_indicators=result.get("fraud_details", {}).get("fraud_indicators"),
             ) if result.get("fraud_details") else None,
+            actions=result.get("actions"),
+            action_status=result.get("action_status"),
+            error=result.get("error"),
             status=result.get("status", "completed"),
         )
 
     except HTTPException:
         raise
     except Exception as e:
-        logger.log("ERROR", f"API processing error: {str(e)}", {})
+        logger.log("ERROR", f"API processing error: {type(e).__name__}", {})
         return ProcessResponse(
             decision_type="escalate",
             confidence=0.5,
-            reason=f"An error occurred during processing. Escalating for manual review.",
+            reason="An error occurred during processing. Escalating for manual review.",
             requires_escalation=True,
+            action_status="recommended",
+            error="Internal processing error",
             status="error",
         )
 

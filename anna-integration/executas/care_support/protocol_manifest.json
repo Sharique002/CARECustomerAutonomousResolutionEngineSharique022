@@ -1,0 +1,47 @@
+{
+  "name": "tool-dev-care-support",
+  "display_name": "CARE Customer Support",
+  "version": "1.0.0",
+  "description": "Deterministic customer support resolution engine (CARE). Verifies customer and order records, detects social-engineering/fraud indicators, applies return/warranty/cancellation policies, and returns explainable decisions with confidence scoring. Actions are evaluated truthfully as simulated, recommended, drafted, or pending without executing real financial or external ticketing transactions.",
+  "author": "Sharique",
+  "license": "MIT",
+  "category": "customer_support",
+  "tools": [
+    {
+      "name": "care_support",
+      "description": "Process a customer support request through CARE's autonomous resolution engine. Requires a natural-language customer message and customer identification (customer_email or customer_id) to look up account and order records safely. Returns decision, confidence breakdown, applied policy, reasoning steps, customer-facing message, and truthful action_status (simulated/recommended/drafted/pending).",
+      "timeout": 30,
+      "streaming": false,
+      "parameters": [
+        {
+          "name": "message",
+          "type": "string",
+          "description": "Customer support request in natural language.",
+          "required": true
+        },
+        {
+          "name": "customer_email",
+          "type": "string",
+          "description": "Registered customer email address for account verification.",
+          "required": false
+        },
+        {
+          "name": "customer_id",
+          "type": "string",
+          "description": "Registered customer ID (e.g., C001) as an alternative or consistency check with customer_email.",
+          "required": false
+        },
+        {
+          "name": "order_id",
+          "type": "string",
+          "description": "Optional explicit order ID (e.g., ORD-1001) when referencing a specific order.",
+          "required": false
+        }
+      ]
+    }
+  ],
+  "runtime": {
+    "type": "uv",
+    "min_version": "0.1.0"
+  }
+}

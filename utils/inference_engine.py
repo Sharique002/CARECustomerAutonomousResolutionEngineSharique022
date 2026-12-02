@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 from typing import Dict, Optional, Any
 from datetime import datetime
+from utils.runtime_paths import load_json_dataset
 
 
 class InferenceEngine:
@@ -25,9 +26,7 @@ class InferenceEngine:
             return None, False
 
         try:
-            data_path = Path(__file__).parent.parent / "data" / "orders.json"
-            with open(data_path, "r") as f:
-                orders = json.load(f)
+            orders = load_json_dataset("orders.json", required=True)
 
             customer_orders = [
                 o for o in orders
@@ -61,9 +60,7 @@ class InferenceEngine:
     def _filter_by_product_hint(orders: list, product_hint: str) -> list:
         """Filter orders by product hint."""
         try:
-            data_path = Path(__file__).parent.parent / "data" / "products.json"
-            with open(data_path, "r") as f:
-                products = json.load(f)
+            products = load_json_dataset("products.json", required=True)
 
             product_hint_lower = product_hint.lower()
             matching_products = []

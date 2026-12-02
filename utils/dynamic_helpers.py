@@ -4,60 +4,57 @@
 # Description: Functions to support real user input pipeline
 # =========================================================
 
+import copy
 import json
 from pathlib import Path
 from typing import Dict, Optional, Any
 from datetime import datetime
-from tools.customer import get_customer
+from tools.customer import get_customer, get_customer_by_id as _tool_get_customer_by_id
 from tools.order import get_order
+from tools.product import get_product as _tool_get_product
 from utils.inference_engine import InferenceEngine
 from utils.confidence_calculator import ConfidenceCalculator
+from utils.runtime_paths import load_json_dataset
 
 
 def get_customer_by_email(email: str) -> Optional[Dict[str, Any]]:
     if not email:
         return None
-    customer = get_customer(email)
-    return customer
+    return get_customer(email)
 
 
 def get_customer_by_id(customer_id: str) -> Optional[Dict[str, Any]]:
     if not customer_id:
         return None
-
-    try:
-        data_path = Path(__file__).parent.parent / "data" / "customers.json"
-        with open(data_path, "r") as f:
-            customers = json.load(f)
-
-        for customer in customers:
-            if customer.get("customer_id") == customer_id or customer.get("id") == customer_id:
-                return customer
-
-    except Exception:
-        pass
-
-    return None
+    return _tool_get_customer_by_id(customer_id)
 
 
 def find_relevant_order(
     customer_id: str,
     product_hint: Optional[str] = None,
     prefer_recent: bool = True,
-    allow_inference: bool = True
+    allow_inference: bool = True,
+    explicit_order_id: Optional[str] = None,
 ) -> tuple[Optional[Dict[str, Any]], bool]:
     if not customer_id:
         return None, False
 
     try:
-        data_path = Path(__file__).parent.parent / "data" / "orders.json"
-        with open(data_path, "r") as f:
-            orders = json.load(f)
+        orders = load_json_dataset("orders.json", required=True)
 
         customer_orders = [
             order for order in orders
             if order.get("customer_id") == customer_id
         ]
+
+        if explicit_order_id:
+            target = explicit_order_id.strip().upper()
+            for order in customer_orders:
+                oid = (order.get("order_id") or order.get("id") or "").upper()
+                if oid == target:
+                    return copy.deepcopy(order), False
+            # Explicit order ID was requested but not found for this customer
+            return None, False
 
         if not customer_orders:
             return None, False
@@ -66,10 +63,15 @@ def find_relevant_order(
             matching_orders = _filter_orders_by_product(customer_orders, product_hint)
             if matching_orders:
                 matching_orders.sort(
-                    key=lambda o: o.get("order_date", ""),
+                    key=lambda o: o.get("order_date") or "",
                     reverse=True
                 )
-                return matching_orders[0], False
+                return copy.deepcopy(matching_orders[0]), False
+            # Product was explicitly named, do not silently substitute an unrelated product
+            return None, False
+
+        if not allow_inference:
+            return None, False
 
         delivered = [
             o for o in customer_orders
@@ -77,20 +79,17 @@ def find_relevant_order(
         ]
         if delivered:
             delivered.sort(
-                key=lambda o: o.get("delivery_date", ""),
+                key=lambda o: o.get("delivery_date") or o.get("order_date") or "",
                 reverse=True
             )
-            return delivered[0], False
+            return copy.deepcopy(delivered[0]), True
 
         customer_orders.sort(
-            key=lambda o: o.get("order_date", ""),
+            key=lambda o: o.get("order_date") or "",
             reverse=True
         )
 
-        if customer_orders and allow_inference:
-            return customer_orders[0], True
-
-        return customer_orders[0] if customer_orders else None, False
+        return copy.deepcopy(customer_orders[0]), True
 
     except Exception:
         return None, False
@@ -98,16 +97,14 @@ def find_relevant_order(
 
 def _filter_orders_by_product(orders: list, product_hint: str) -> list:
     try:
-        data_path = Path(__file__).parent.parent / "data" / "products.json"
-        with open(data_path, "r") as f:
-            products = json.load(f)
+        products = load_json_dataset("products.json", required=True)
 
         matching_products = []
         product_hint_lower = product_hint.lower()
 
         for product in products:
-            product_name = product.get("name", "").lower()
-            product_id = product.get("product_id")
+            product_name = (product.get("name") or "").lower()
+            product_id = product.get("product_id") or product.get("id")
 
             if product_hint_lower in product_name or product_name in product_hint_lower:
                 matching_products.append(product_id)
@@ -205,22 +202,25 @@ def _map_tier_to_ticket_tier(customer_tier: str) -> int:
 
 
 def validate_user_input(email: Optional[str] = None, customer_id: Optional[str] = None) -> tuple[bool, str]:
-    if not email and not customer_id:
+    clean_email = email.strip() if isinstance(email, str) and email.strip() else None
+    clean_id = customer_id.strip() if isinstance(customer_id, str) and customer_id.strip() else None
+
+    if not clean_email and not clean_id:
         return False, "ERROR: Please provide either email address or customer ID"
 
-    if email:
-        customer = get_customer_by_email(email)
-        if not customer:
-            return False, f"ERROR: Customer with email '{email}' not found in system"
-        return True, ""
+    email_customer = get_customer_by_email(clean_email) if clean_email else None
+    if clean_email and not email_customer:
+        return False, "ERROR: Customer account not found for the provided email"
 
-    if customer_id:
-        customer = get_customer_by_id(customer_id)
-        if not customer:
-            return False, f"ERROR: Customer with ID '{customer_id}' not found in system"
-        return True, ""
+    id_customer = get_customer_by_id(clean_id) if clean_id else None
+    if clean_id and not id_customer:
+        return False, "ERROR: Customer account not found for the provided customer ID"
 
-    return False, "ERROR: Invalid customer identification"
+    if email_customer and id_customer:
+        if email_customer.get("customer_id") != id_customer.get("customer_id"):
+            return False, "ERROR: Provided email and customer ID do not match the same account"
+
+    return True, ""
 
 
 def normalize_policy_name(policy: str) -> str:
@@ -234,8 +234,16 @@ def normalize_policy_name(policy: str) -> str:
         "inquiry_policy",
         "refund_policy",
         "knowledge_base_inquiry",
+        "shipping_status_check",
+        "order_validation",
+        "input_validation",
+        "identity_validation",
+        "cancellation_policy",
         "standard_policy"
     }
+
+    if not policy or not isinstance(policy, str):
+        return "standard_policy"
 
     if policy in allowed_policies:
         return policy
@@ -250,6 +258,14 @@ def normalize_policy_name(policy: str) -> str:
         return "warranty_escalation_policy"
     elif "damaged" in policy_lower or "damage" in policy_lower:
         return "damaged_item_policy"
+    elif "shipping" in policy_lower:
+        return "shipping_status_check"
+    elif "order_validation" in policy_lower:
+        return "order_validation"
+    elif "input_validation" in policy_lower:
+        return "input_validation"
+    elif "identity_validation" in policy_lower:
+        return "identity_validation"
     elif "return" in policy_lower:
         return "return_policy"
     elif "inquiry" in policy_lower or "question" in policy_lower:
@@ -309,20 +325,7 @@ def generate_reasoning(
 
 
 def get_product(product_id: str) -> Optional[Dict[str, Any]]:
-    """Fetch product data by ID."""
+    """Fetch product data by ID without mutating shared data."""
     if not product_id:
         return None
-
-    try:
-        data_path = Path(__file__).parent.parent / "data" / "products.json"
-        with open(data_path, "r") as f:
-            products = json.load(f)
-
-        for product in products:
-            if product.get("product_id") == product_id or product.get("id") == product_id:
-                return product
-
-    except Exception:
-        pass
-
-    return None
+    return _tool_get_product(product_id)

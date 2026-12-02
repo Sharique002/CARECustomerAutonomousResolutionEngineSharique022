@@ -5,17 +5,29 @@
 # =========================================================
 
 import json
-import os
+import sys
+import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, TextIO
+
+from utils.runtime_paths import resolve_logs_dir
 
 
 class Logger:
-    def __init__(self):
-        self.logs_dir = Path(__file__).parent.parent / "logs"
+    def __init__(self, stream: Optional[TextIO] = None, quiet: bool = False):
+        self.logs_dir = resolve_logs_dir()
         self.audit_file = self.logs_dir / "audit_log.jsonl"
-        self.logs_dir.mkdir(exist_ok=True)
+        self.logs_dir.mkdir(parents=True, exist_ok=True)
+        self.stream = stream
+        self.quiet = quiet
+        self._lock = threading.Lock()
+
+    def _emit(self, text: str) -> None:
+        if self.quiet:
+            return
+        target = self.stream if self.stream is not None else sys.stdout
+        print(text, file=target, flush=True)
 
     def log(self, category: str, message: str, context: Dict[str, Any] = None) -> None:
         """Standard log entry."""
@@ -27,7 +39,7 @@ class Logger:
         }
 
         self._append_to_log(entry)
-        print(f"[{entry['timestamp']}] {category}: {message}")
+        self._emit(f"[{entry['timestamp']}] {category}: {message}")
 
     def log_ticket_decision(
         self,
@@ -59,7 +71,7 @@ class Logger:
         }
 
         self._append_to_log(entry)
-        print(f"[{entry['timestamp']}] DECISION: {decision} (confidence={confidence:.2f}, escalated={escalated})")
+        self._emit(f"[{entry['timestamp']}] DECISION: {decision} (confidence={confidence:.2f}, escalated={escalated})")
 
     def log_tool_call(
         self,
@@ -85,7 +97,7 @@ class Logger:
         self._append_to_log(entry)
         status_str = "[+]" if status == "success" else "[-]"
         retry_str = f" (retry #{retry_count})" if retry_count > 0 else ""
-        print(f"[{entry['timestamp']}] {status_str} TOOL: {tool_name}{retry_str}")
+        self._emit(f"[{entry['timestamp']}] {status_str} TOOL: {tool_name}{retry_str}")
 
     def log_reasoning(
         self,
@@ -124,7 +136,7 @@ class Logger:
         }
 
         self._append_to_log(entry)
-        print(f"[{entry['timestamp']}] [-] ERROR in {component}: {error_message}")
+        self._emit(f"[{entry['timestamp']}] [-] ERROR in {component}: {error_message}")
 
     def create_summary_entry(
         self,
@@ -148,8 +160,10 @@ class Logger:
     def _append_to_log(self, entry: Dict[str, Any]) -> None:
         """Safely append entry to audit log (JSONL format for performance)."""
         try:
-            with open(self.audit_file, "a") as f:
-                json.dump(entry, f)
-                f.write("\n")
+            with self._lock:
+                with open(self.audit_file, "a", encoding="utf-8") as f:
+                    json.dump(entry, f)
+                    f.write("\n")
         except Exception as e:
-            print(f"[ERROR] Logging failed: {e}")
+            err_target = self.stream if self.stream is not None else sys.stderr
+            print(f"[ERROR] Logging failed: {e}", file=err_target, flush=True)

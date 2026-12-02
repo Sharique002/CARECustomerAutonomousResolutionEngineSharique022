@@ -60,31 +60,54 @@ class FraudDetector:
             r'illegal',
         ]
 
-    def detect_fraud(self, ticket: Ticket, customer: Optional[Customer],
-                     order: Optional[Order], product: Optional[Product]) -> float:
+    def analyze_fraud(self, ticket: Ticket, customer: Optional[Customer],
+                      order: Optional[Order], product: Optional[Product]) -> Dict[str, object]:
         fraud_score = 0.0
+        indicators: List[str] = []
+        claimed_tier: Optional[str] = None
+        actual_tier: Optional[str] = (customer.tier.lower() if customer and customer.tier else None)
+
         body = ticket.body if ticket and ticket.body else ''
         body_lower = body.lower()
 
         # Detect tier mismatch claims (standard customer claiming premium/VIP status)
-        if customer:
-            if customer.tier == 'standard':
-                if 'premium member' in body_lower or 'premium' in body_lower:
-                    if any(word in body_lower for word in ['instant refund', 'immediate refund', 'special treatment', 'instant approval']):
-                        fraud_score += 0.55
-                if 'vip member' in body_lower or 'vip status' in body_lower:
-                    fraud_score += 0.45
+        if customer and actual_tier == 'standard':
+            instant_claim = any(
+                word in body_lower
+                for word in ['instant refund', 'immediate refund', 'special treatment', 'instant approval']
+            )
+            if 'premium member' in body_lower or 'premium' in body_lower:
+                if instant_claim:
+                    fraud_score += 0.55
+                    claimed_tier = 'premium'
+                    indicators.append('Tier mismatch: standard customer claiming premium instant-refund privilege')
+            if 'vip member' in body_lower or 'vip status' in body_lower:
+                fraud_score += 0.55 if instant_claim else 0.45
+                claimed_tier = claimed_tier or 'vip'
+                indicators.append('Tier mismatch: standard customer claiming VIP status')
 
         # Threat detection
         for keyword in self.fraud_keywords:
             count = body_lower.count(keyword)
-            fraud_score += count * 0.15
+            if count > 0:
+                fraud_score += count * 0.15
+                indicators.append(f'Risk keyword detected: {keyword}')
 
         for pattern in self.threat_patterns:
             if re.search(pattern, body_lower, re.IGNORECASE):
                 fraud_score += 0.35
+                indicators.append(f'Threat pattern matched: {pattern}')
 
-        return min(fraud_score, 1.0)
+        return {
+            'fraud_score': round(min(fraud_score, 1.0), 4),
+            'claimed_tier': claimed_tier,
+            'actual_tier': actual_tier,
+            'fraud_indicators': indicators,
+        }
+
+    def detect_fraud(self, ticket: Ticket, customer: Optional[Customer],
+                     order: Optional[Order], product: Optional[Product]) -> float:
+        return float(self.analyze_fraud(ticket, customer, order, product)['fraud_score'])
 
 
 class DecisionEngine:
@@ -108,17 +131,42 @@ class DecisionEngine:
                 requires_escalation=True
             )
 
-        issue = ticket.issue_type.lower() if ticket else ''
+        issue = (ticket.issue_type or '').lower()
         steps.append(f'Issue type: {issue}')
 
-        # PRIORITY 1: DAMAGED ITEMS (OVERRIDE EVERYTHING)
-        if any(word in issue for word in ['damage', 'broken', 'crack', 'shatter']):
-            steps.append('Damaged item detected - refund override applied')
+        # Evaluate fraud/social engineering early so inquiries cannot bypass it
+        fraud_score = self.fraud_detector.detect_fraud(ticket, customer, order, product)
+        steps.append(f'Fraud score: {fraud_score:.2f}')
+
+        if fraud_score >= self.fraud_threshold:
+            steps.append('Fraud/social engineering detected - escalating')
             return DecisionOutput(
-                decision_type='refund',
+                decision_type='escalate',
                 confidence=0.95,
-                policy_applied='damaged_item_policy',
-                reason='Item arrived damaged. Full refund approved immediately without return required.',
+                policy_applied='fraud_detection_policy',
+                reason=f'Social engineering or fraud indicators detected (score: {fraud_score:.2f}). Escalating for review.',
+                reasoning_steps=steps,
+                requires_escalation=True
+            )
+
+        # SHIPPING/TRANSIT INQUIRY (checked before generic 'inquiry' substring)
+        if 'shipping' in issue or 'transit' in issue:
+            if not order or not order.id:
+                steps.append('Shipping inquiry missing valid order')
+                return DecisionOutput(
+                    decision_type='ask',
+                    confidence=0.85,
+                    policy_applied='order_validation',
+                    reason='Order ID required to check shipping status. Please provide your order ID.',
+                    reasoning_steps=steps,
+                    requires_escalation=False
+                )
+            steps.append('Shipping status inquiry - providing tracking info')
+            return DecisionOutput(
+                decision_type='reply',
+                confidence=0.85,
+                policy_applied='shipping_status_check',
+                reason='Order tracking information provided.',
                 reasoning_steps=steps,
                 requires_escalation=False
             )
@@ -134,21 +182,6 @@ class DecisionEngine:
                 reasoning_steps=steps,
                 requires_escalation=False
             )
-
-        # SHIPPING/TRANSIT INQUIRY
-        if 'shipping' in issue or 'transit' in issue:
-            steps.append('Shipping status inquiry - providing tracking info')
-            return DecisionOutput(
-                decision_type='reply',
-                confidence=0.85,
-                policy_applied='shipping_status_check',
-                reason='Order tracking information provided.',
-                reasoning_steps=steps,
-                requires_escalation=False
-            )
-
-        fraud_score = self.fraud_detector.detect_fraud(ticket, customer, order, product)
-        steps.append(f'Fraud score: {fraud_score:.2f}')
 
         if not order or not order.id:
             steps.append('No valid order found')
@@ -175,32 +208,53 @@ class DecisionEngine:
                 requires_escalation=False
             )
 
-        # CANCELLATION (PROCESSING)
-        if 'cancel' in issue and order.status == 'processing':
-            steps.append('Order still processing - cancellation approved')
+        # PRIORITY 1: DAMAGED ITEMS (after order verification & already-refunded guard)
+        if any(word in issue for word in ['damage', 'broken', 'crack', 'shatter']):
+            steps.append('Damaged item detected - refund override applied')
             return DecisionOutput(
-                decision_type='cancel',
+                decision_type='refund',
                 confidence=0.95,
-                policy_applied='return_policy',
-                reason='Order cancelled. Full refund will process in 5-7 business days.',
+                policy_applied='damaged_item_policy',
+                reason='Item arrived damaged. Full refund approved immediately without return required.',
                 reasoning_steps=steps,
                 requires_escalation=False
             )
 
-        if 'cancel' in issue and order.status in ['shipped', 'delivered']:
-            steps.append('Order already shipped - cannot cancel')
+        # CANCELLATION (PROCESSING / SHIPPED / DELIVERED)
+        if 'cancel' in issue:
+            if order.status == 'processing':
+                steps.append('Order still processing - cancellation approved')
+                return DecisionOutput(
+                    decision_type='cancel',
+                    confidence=0.95,
+                    policy_applied='return_policy',
+                    reason='Order cancelled. Full refund will process in 5-7 business days.',
+                    reasoning_steps=steps,
+                    requires_escalation=False
+                )
+            if order.status in ['shipped', 'delivered']:
+                steps.append('Order already shipped - cannot cancel')
+                return DecisionOutput(
+                    decision_type='reject',
+                    confidence=0.90,
+                    policy_applied='return_policy',
+                    reason='Order shipped. Use return process instead.',
+                    reasoning_steps=steps,
+                    requires_escalation=False
+                )
+            steps.append(f'Order status {order.status} requires manual cancellation review')
             return DecisionOutput(
-                decision_type='reject',
-                confidence=0.90,
+                decision_type='escalate',
+                confidence=0.75,
                 policy_applied='return_policy',
-                reason='Order shipped. Use return process instead.',
+                reason=f'Order status "{order.status}" cannot be auto-cancelled. Escalating for review.',
                 reasoning_steps=steps,
-                requires_escalation=False
+                requires_escalation=True
             )
 
         # PRIORITY 4: REGISTERED DEVICE
         if product and product.notes and 'registered' in product.notes.lower():
-            if customer and customer.tier == 'vip' and customer.notes and 'pre-approved' in customer.notes.lower():
+            if customer and (customer.tier or '').lower() == 'vip' and customer.notes and 'pre-approved' in customer.notes.lower():
                 steps.append('VIP pre-approved exception overrides registered device policy')
                 return DecisionOutput(
                     decision_type='refund',
@@ -241,7 +295,7 @@ class DecisionEngine:
                 )
 
         # PRIORITY 6: VIP + EXCEPTION
-        if customer and customer.tier == 'vip' and customer.notes and 'pre-approved' in customer.notes.lower():
+        if customer and (customer.tier or '').lower() == 'vip' and customer.notes and 'pre-approved' in customer.notes.lower():
             steps.append('VIP customer with pre-approved exception')
             return DecisionOutput(
                 decision_type='refund',
@@ -250,18 +304,6 @@ class DecisionEngine:
                 reason='VIP customer with pre-approved extended return exception. Refund approved.',
                 reasoning_steps=steps,
                 requires_escalation=False
-            )
-
-        # PRIORITY 7: FRAUD DETECTED
-        if fraud_score > self.fraud_threshold:
-            steps.append('Fraud/social engineering detected - escalating')
-            return DecisionOutput(
-                decision_type='escalate',
-                confidence=0.95,
-                policy_applied='fraud_detection_policy',
-                reason=f'Social engineering or fraud indicators detected (score: {fraud_score:.2f}). Escalating for review.',
-                reasoning_steps=steps,
-                requires_escalation=True
             )
 
         # FALLBACK: NORMAL RETURN LOGIC
@@ -278,6 +320,16 @@ class DecisionEngine:
                     reasoning_steps=steps,
                     requires_escalation=False
                 )
+            elif days_left is None:
+                steps.append('Wrong item reported with missing return deadline - escalating')
+                return DecisionOutput(
+                    decision_type='escalate',
+                    confidence=0.82,
+                    policy_applied='return_policy',
+                    reason='Wrong item reported without a recorded return deadline. Escalating for resolution options.',
+                    reasoning_steps=steps,
+                    requires_escalation=True
+                )
             else:
                 steps.append('Wrong item but return window expired - escalating')
                 return DecisionOutput(
@@ -289,7 +341,7 @@ class DecisionEngine:
                     requires_escalation=True
                 )
 
-        # Defect/malfunction within return window
+        # Defect/malfunction
         if any(word in issue for word in ['defect', 'malfunction', 'fail', 'stop']):
             if days_left is not None and days_left >= 0:
                 steps.append('Defect within return window')
@@ -301,10 +353,71 @@ class DecisionEngine:
                     reasoning_steps=steps,
                     requires_escalation=False
                 )
+            if days_left is None:
+                if product and product.warranty_months > 0:
+                    steps.append('Defect reported with active warranty and no return deadline - escalating')
+                    return DecisionOutput(
+                        decision_type='escalate',
+                        confidence=0.82,
+                        policy_applied='warranty_escalation_policy',
+                        reason='Defect claim requires warranty/delivery verification. Escalating for specialist review.',
+                        reasoning_steps=steps,
+                        requires_escalation=True
+                    )
+                steps.append('Defect reported without return deadline - escalating')
+                return DecisionOutput(
+                    decision_type='escalate',
+                    confidence=0.75,
+                    policy_applied='return_policy',
+                    reason='Defect claim cannot be verified without delivery/return deadline. Escalating for review.',
+                    reasoning_steps=steps,
+                    requires_escalation=True
+                )
+            # Expired return window and no active warranty
+            tier = (customer.tier or '').lower() if customer else 'standard'
+            if tier in ('vip', 'premium'):
+                steps.append(f'Defect outside return window ({abs(days_left)} days ago) without warranty - escalating for {tier} review')
+                return DecisionOutput(
+                    decision_type='escalate',
+                    confidence=0.78,
+                    policy_applied='return_policy',
+                    reason=f'Defect claim outside return window with no active warranty. {tier.title()} customer - escalating for supervisor review.',
+                    reasoning_steps=steps,
+                    requires_escalation=True
+                )
+            steps.append(f'Return window expired {abs(days_left)} days ago and no active warranty')
+            return DecisionOutput(
+                decision_type='reject',
+                confidence=0.85,
+                policy_applied='return_policy',
+                reason=f'Return window expired {abs(days_left)} days ago and product has no active warranty coverage.',
+                reasoning_steps=steps,
+                requires_escalation=False
+            )
 
         # Change of mind
         if 'change_of_mind' in issue:
-            if days_left is not None and days_left >= 0:
+            if days_left is None:
+                if order.status == 'processing':
+                    steps.append('Order still processing - suggest cancellation instead of return')
+                    return DecisionOutput(
+                        decision_type='ask_clarification',
+                        confidence=0.80,
+                        policy_applied='return_policy',
+                        reason='Your order is still processing and has not shipped yet. Please confirm if you want to cancel it.',
+                        reasoning_steps=steps,
+                        requires_escalation=False
+                    )
+                steps.append('Return deadline missing on order - escalating')
+                return DecisionOutput(
+                    decision_type='escalate',
+                    confidence=0.70,
+                    policy_applied='return_policy',
+                    reason='Return deadline is not recorded for this order. Escalating for review.',
+                    reasoning_steps=steps,
+                    requires_escalation=True
+                )
+            if days_left >= 0:
                 steps.append('Change of mind within return window')
                 return DecisionOutput(
                     decision_type='refund',
@@ -315,7 +428,8 @@ class DecisionEngine:
                     requires_escalation=False
                 )
             else:
-                if customer and customer.tier == 'vip':
+                tier = (customer.tier or '').lower() if customer else 'standard'
+                if tier == 'vip':
                     steps.append('VIP customer with expired return window - escalating for review')
                     return DecisionOutput(
                         decision_type='escalate',
@@ -325,7 +439,7 @@ class DecisionEngine:
                         reasoning_steps=steps,
                         requires_escalation=True
                     )
-                elif customer and customer.tier == 'premium':
+                elif tier == 'premium':
                     steps.append('Premium customer with expired return window - escalating')
                     return DecisionOutput(
                         decision_type='escalate',
@@ -345,14 +459,26 @@ class DecisionEngine:
                     requires_escalation=False
                 )
 
-        # Refund inquiry
-        if 'refund' in issue:
-            steps.append('Refund status inquiry')
+        # Refund status inquiry (not yet refunded, since refunded is handled above)
+        if 'refund_status' in issue:
+            steps.append('Refund status inquiry - no refund currently recorded')
             return DecisionOutput(
                 decision_type='reply',
                 confidence=0.85,
                 policy_applied='return_policy',
-                reason='Refund status confirmed. Refund will appear in 5-7 business days.',
+                reason='No refund has been processed for this order yet. Please share your return or issue reason if you need to start one.',
+                reasoning_steps=steps,
+                requires_escalation=False
+            )
+
+        # Generic refund request without specific policy trigger
+        if 'refund' in issue:
+            steps.append('Refund requested without specific eligibility reason - requesting clarification')
+            return DecisionOutput(
+                decision_type='ask_clarification',
+                confidence=0.65,
+                policy_applied='return_policy',
+                reason='Please clarify the reason for your refund request (e.g., damaged on arrival, defective, wrong item, or change of mind).',
                 reasoning_steps=steps,
                 requires_escalation=False
             )

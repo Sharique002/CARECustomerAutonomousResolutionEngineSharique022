@@ -47,6 +47,10 @@ htmlcov/
 .env.local
 temp/
 tmp/
+.tools/
+.pytest_cache/
+**/.venv/
+**/.anna/
 
 # Node
 node_modules/

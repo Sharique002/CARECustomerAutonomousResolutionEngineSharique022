@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CARE Customer Support</title>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, sans-serif;
+        margin: 0;
+        padding: 16px;
+        background: #0f172a;
+        color: #f8fafc;
+      }
+      .card {
+        max-width: 600px;
+        margin: 0 auto;
+        padding: 16px;
+        border-radius: 12px;
+        background: #1e293b;
+        border: 1px solid #334155;
+      }
+      label {
+        display: block;
+        font-size: 12px;
+        color: #cbd5e1;
+        margin-top: 10px;
+        margin-bottom: 4px;
+      }
+      input, textarea {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 8px 10px;
+        border-radius: 8px;
+        border: 1px solid #475569;
+        background: #0f172a;
+        color: #f8fafc;
+        font-size: 14px;
+      }
+      button {
+        margin-top: 12px;
+        padding: 10px 16px;
+        border: none;
+        border-radius: 8px;
+        background: #7c3aed;
+        color: #ffffff;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+      pre {
+        margin-top: 14px;
+        padding: 12px;
+        border-radius: 8px;
+        background: #020617;
+        color: #e2e8f0;
+        font-size: 12px;
+        overflow-x: auto;
+        white-space: pre-wrap;
+      }
+    </style>
+    <script src="./app.js" type="module"></script>
+  </head>
+  <body>
+    <main class="card">
+      <h1>CARE Customer Support</h1>
+      <p>Evaluate a support ticket via CARE's Executa backend (simulated action evaluations).</p>
+      <label for="care-msg">Support Message</label>
+      <textarea id="care-msg" rows="3" placeholder="My headphones stopped working. Can I get a refund?"></textarea>
+      <label for="care-email">Customer Email (optional if Customer ID supplied)</label>
+      <input id="care-email" type="email" placeholder="alice.turner@email.com" />
+      <label for="care-cid">Customer ID (optional)</label>
+      <input id="care-cid" type="text" placeholder="C001" />
+      <button id="submit-btn" type="button">Evaluate Request</button>
+      <pre id="status">Initializing…</pre>
+    </main>
+  </body>
+</html>

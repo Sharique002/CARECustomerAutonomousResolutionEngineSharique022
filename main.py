@@ -86,10 +86,15 @@ async def process_user_input(
     Returns:
         Processing result dict
     """
+    logger = logger or Logger()
+
+    if not user_text or not str(user_text).strip():
+        return {"error": "ERROR: Input text is required", "status": "failed"}
+
     # Validate input
     is_valid, error_msg = validate_user_input(email, customer_id)
     if not is_valid:
-        print(f"\n{error_msg}\n")
+        logger._emit(f"\n{error_msg}\n")
         return {"error": error_msg, "status": "failed"}
 
     # Parse user input
@@ -101,25 +106,27 @@ async def process_user_input(
     })
 
     # Fetch customer
-    if email:
+    if email and email.strip():
         customer = get_customer_by_email(email)
     else:
         customer = get_customer_by_id(customer_id)
 
     if not customer:
         error = "Customer not found"
-        logger.log("ERROR", error, {"email": email, "customer_id": customer_id})
-        print(f"\nERROR: {error}\n")
+        logger.log("ERROR", error, {"has_email": bool(email), "has_customer_id": bool(customer_id)})
+        logger._emit(f"\nERROR: {error}\n")
         return {"error": error, "status": "failed"}
 
     logger.log("CUSTOMER", "Customer fetched", {"customer_id": customer.get("customer_id")})
 
     # Find relevant order with smart inference
     product_hint = parsed.get("product_hint")
+    explicit_order_id = parsed.get("order_id_hint")
     order, inferred = find_relevant_order(
         customer.get("customer_id"),
         product_hint,
-        allow_inference=True
+        allow_inference=True,
+        explicit_order_id=explicit_order_id,
     )
 
     if order:
@@ -186,7 +193,7 @@ async def process_predefined_tickets(logger: Logger) -> tuple[int, int, int]:
         print(f"ERROR: {tickets_path} does not exist")
         return 0, 0, 0
 
-    with open(tickets_path, "r") as f:
+    with open(tickets_path, "r", encoding="utf-8") as f:
         tickets = json.load(f)
 
     logger.log("SYSTEM", f"Loaded {len(tickets)} tickets", {"count": len(tickets)})
@@ -202,9 +209,17 @@ async def process_predefined_tickets(logger: Logger) -> tuple[int, int, int]:
     for ticket, result in zip(tickets, results):
         if isinstance(result, dict) and result.get("status") == "completed":
             successful += 1
+        elif isinstance(result, dict):
+            failed += 1
+            ticket_id = ticket.get("ticket_id") or ticket.get("id") or "unknown"
+            FailureTracker.log_failure(
+                ticket_id,
+                result.get("error") or result.get("reason") or "Ticket processing failed",
+                {"issue_type": ticket.get("issue_type"), "status": result.get("status")}
+            )
         elif isinstance(result, Exception):
             failed += 1
-            ticket_id = ticket.get("ticket_id", "unknown")
+            ticket_id = ticket.get("ticket_id") or ticket.get("id") or "unknown"
             FailureTracker.log_failure(
                 ticket_id,
                 str(result),
@@ -212,7 +227,7 @@ async def process_predefined_tickets(logger: Logger) -> tuple[int, int, int]:
             )
         else:
             failed += 1
-            ticket_id = ticket.get("ticket_id", "unknown")
+            ticket_id = ticket.get("ticket_id") or ticket.get("id") or "unknown"
             FailureTracker.log_failure(
                 ticket_id,
                 "Unknown failure",
@@ -296,7 +311,7 @@ Examples:
                 if result.get('inferred'):
                     print(f"Order: Inferred from history")
 
-            print(f"Audit Log: logs/audit_log.json")
+            print(f"Audit Log: logs/audit_log.jsonl")
             print(f"{'='*60}\n")
 
     else:
@@ -317,7 +332,7 @@ Examples:
         print(f"Total Tickets Processed: {total}")
         print(f"Successful: {successful}")
         print(f"Failed: {failed}")
-        print(f"Audit Log: logs/audit_log.json")
+        print(f"Audit Log: logs/audit_log.jsonl")
 
         if failed > 0:
             failures = FailureTracker.get_failures()

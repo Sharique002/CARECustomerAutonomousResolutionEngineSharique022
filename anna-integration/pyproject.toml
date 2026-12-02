@@ -1,0 +1,11 @@
+[project]
+name = "care-anna-integration"
+version = "1.0.0"
+description = "Official Anna AI Executa and App integration for CARE (Customer Autonomous Resolution Engine)"
+requires-python = ">=3.10"
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "executas", ".."]
+asyncio_mode = "auto"

@@ -1,0 +1,9 @@
+{
+  "slug": "care-support",
+  "name": "care-support",
+  "version": "1.0.0",
+  "executa_type": "tool",
+  "description": "CARE Customer Autonomous Resolution Engine Python Executa plugin.",
+  "tool_id": "tool-dev-care-support",
+  "type": "python"
+}

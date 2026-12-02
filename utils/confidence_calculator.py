@@ -128,8 +128,9 @@ class ConfidenceCalculator:
         """Calculate risk-based penalty."""
         penalty = 0.0
 
-        issue_type = parsed_input.get("issue_type", "").lower()
-        if "fraud" in issue_type or "chargeback" in str(customer.get("notes", "")):
+        issue_type = (parsed_input.get("issue_type") or "").lower()
+        notes = (customer.get("notes") or "") if isinstance(customer, dict) else ""
+        if "fraud" in issue_type or "chargeback" in str(notes).lower():
             penalty -= 0.05
 
         intent = parsed_input.get("intent", "")

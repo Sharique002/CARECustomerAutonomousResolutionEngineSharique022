@@ -12,7 +12,8 @@ from anna_executa_test import assert_jsonrpc_error, assert_jsonrpc_ok, contract,
 from care_support.main import handle_rpc_request, run_stdio_loop
 
 
-def test_anna_executa_test_uv_spawn_describe_health_and_invoke(executa_dir: Path, isolated_env):
+def test_anna_executa_test_uv_spawn_describe_health_and_invoke(executa_dir: Path, isolated_env, monkeypatch):
+    monkeypatch.setenv("PATH", isolated_env["PATH"])
     with executa.spawn(executa_dir, extra_env=isolated_env) as client:
         init_res = client.call(
             "initialize",

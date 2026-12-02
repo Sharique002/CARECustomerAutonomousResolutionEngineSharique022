@@ -40,9 +40,9 @@ class InputParser:
             "refund complete", "where's my money", "refund went through"
         ],
         "shipping_inquiry": [
-            "where is my order", "tracking number", "shipping status",
+            "where is my order", "where is my shipment", "tracking number", "shipping status",
             "delivery status", "when will arrive", "how long to deliver",
-            "shipping issue", "delivery issue", "haven't received"
+            "shipping issue", "delivery issue", "haven't received", "shipment", "package"
         ],
         "inquiry": [
             "question", "how do i", "what is your", "can i", "do you",
@@ -110,9 +110,34 @@ class InputParser:
 
     @staticmethod
     def _detect_issue_type(text_lower: str, intent: str = "inquiry") -> str:
+        # Pure greetings should always request clarification rather than policy actions
+        if re.fullmatch(
+            r"(?:hi+|hello+|hey+|good\s+(?:morning|afternoon|evening)|greetings|yo|sup)[!?. ]*",
+            text_lower,
+        ):
+            return "ask_clarification"
+
+        # Detect explicit conflicting/contradictory actionable intents (without overriding normal TKT-012 style cancellations)
+        conflict_markers = (
+            "should i cancel or",
+            "cancel or keep",
+            "cancel or return",
+            "cancel or refund",
+            "keep it or",
+            "either cancel",
+            "don't cancel",
+            "do not cancel",
+            "not sure whether to",
+            "cannot decide",
+            "can't decide",
+        )
+        if any(marker in text_lower for marker in conflict_markers):
+            return "ask_clarification"
+
         # Check specific issue categories first; check shipping/refund_status/cancellation
         # before generic defect words so 'shipping issue' isn't misclassified as 'defective'.
-        for issue_type in [
+        matched_categories = []
+        ordered_types = [
             "damaged",
             "wrong_item",
             "cancellation",
@@ -120,11 +145,24 @@ class InputParser:
             "shipping_inquiry",
             "defective",
             "change_of_mind",
-        ]:
+        ]
+        for issue_type in ordered_types:
             keywords = InputParser.ISSUE_TYPE_KEYWORDS.get(issue_type, [])
             for keyword in keywords:
                 if keyword in text_lower:
-                    return issue_type
+                    matched_categories.append(issue_type)
+                    break
+
+        if "cancellation" in matched_categories and (
+            "refund_status" in matched_categories or "shipping_inquiry" in matched_categories
+        ):
+            return "ask_clarification"
+
+        if "damaged" in matched_categories and "change_of_mind" in matched_categories:
+            return "ask_clarification"
+
+        if matched_categories:
+            return matched_categories[0]
 
         if any(word in text_lower for word in ("issue", "problem")) and not any(
             q in text_lower for q in ("policy", "how do", "what is", "question", "shipping", "delivery")

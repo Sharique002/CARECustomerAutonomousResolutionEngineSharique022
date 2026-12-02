@@ -5,6 +5,7 @@
 # =========================================================
 
 from typing import Dict, Any, Optional
+from tools.actions import execute_action
 from utils.confidence_calculator import ConfidenceCalculator
 from utils.decision_explainer import DecisionExplainer
 
@@ -56,12 +57,46 @@ class ResultFormatter:
             else:
                 confidence = calc_confidence
 
+            actions = list(base_result.get("actions") or [])
+            reasoning_steps = list(base_result.get("reasoning_steps") or [])
+
             # TASK 1: Safe inference control (never downgrade fraud/escalation decisions)
+            downgraded = False
             if inferred and min(confidence, calc_confidence) < 0.7 and decision_type not in ("escalate", "ask", "ask_clarification"):
                 decision_type = "ask_clarification"
+                policy_applied = "standard_policy"
                 update_reason = "Insufficient confidence due to inferred order. Clarification required before decision."
+                downgraded = True
+                reasoning_steps.append(
+                    "Decision downgraded to ask_clarification due to low confidence on inferred order (prior tentative action suppressed)"
+                )
             else:
                 update_reason = base_result.get("reason", "")
+
+            if decision_type in ("ask", "ask_clarification"):
+                had_prior_actions = bool(actions)
+                clar_actions = [
+                    a for a in actions
+                    if isinstance(a, dict) and a.get("action") in ("ask", "ask_clarification")
+                ]
+                if clar_actions:
+                    actions = clar_actions
+                elif downgraded or had_prior_actions:
+                    class _ClarDecision:
+                        def __init__(self, conf: float, reason_text: str):
+                            self.confidence = conf
+                            self.reason = reason_text
+
+                    clar_res = execute_action(
+                        decision_type,
+                        {"ticket_id": base_result.get("ticket_id")},
+                        customer,
+                        order,
+                        _ClarDecision(confidence, update_reason),
+                    )
+                    actions = [{"action": decision_type, "result": clar_res}]
+                else:
+                    actions = []
 
             breakdown = confidence_data.get("confidence_breakdown", {})
             confidence_reason = ConfidenceCalculator._generate_confidence_reason(
@@ -92,15 +127,16 @@ class ResultFormatter:
                 confidence
             )
 
-            reasoning_steps = list(base_result.get("reasoning_steps") or [])
             # TASK 2 & 6: Add inference transparency to reasoning
             if inferred:
                 if "Order inferred from recent purchase due to missing product details" not in reasoning_steps:
                     reasoning_steps = ["Order inferred from recent purchase due to missing product details"] + reasoning_steps
 
-            actions = base_result.get("actions") or []
             action_status = ResultFormatter._derive_action_status(actions, decision_type, base_result.get("status"))
-            requires_escalation = bool(base_result.get("escalated", False)) or decision_type == "escalate"
+            if downgraded:
+                requires_escalation = False
+            else:
+                requires_escalation = bool(base_result.get("escalated", False)) or decision_type == "escalate"
 
             formatted = {
                 "ticket_id": base_result.get("ticket_id"),
@@ -134,6 +170,8 @@ class ResultFormatter:
     def _derive_action_status(actions: list, decision_type: str, ticket_status: Optional[str]) -> str:
         if ticket_status == "failed":
             return "failed"
+        if decision_type in ("ask", "ask_clarification"):
+            return "pending"
         if actions:
             last_action = actions[-1]
             if isinstance(last_action, dict):

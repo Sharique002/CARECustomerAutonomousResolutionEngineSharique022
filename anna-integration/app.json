@@ -1,6 +1,13 @@
 {
+  "slug": "care-customer-support",
   "name": "CARE Customer Support",
+  "version": "1.0.0",
   "tagline": "Deterministic customer support resolution powered by CARE",
   "description": "Connects Anna AI to CARE (Customer Autonomous Resolution Engine) via an official Python Executa to evaluate refunds, cancellations, shipping inquiries, warranty escalations, and fraud detection with explainable audit trails.",
-  "category": "productivity"
+  "category": "productivity",
+  "bundled_executas": {
+    "care-support": {
+      "path": "executas/care_support"
+    }
+  }
 }

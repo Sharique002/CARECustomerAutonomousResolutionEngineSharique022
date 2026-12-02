@@ -5,16 +5,31 @@
 # =========================================================
 
 import copy
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-# Use Path for more robust path handling
-DATA_PATH = Path(__file__).parent.parent / "data" / "orders.json"
+from utils.runtime_paths import load_json_dataset, resolve_data_file
 
-with open(DATA_PATH, "r", encoding="utf-8") as f:
-    orders = json.load(f)
+_LOADED_DATA_PATH: Optional[Path] = None
+orders: list = []
+
+
+def _load_orders() -> list:
+    global orders, _LOADED_DATA_PATH
+    path = resolve_data_file("orders.json")
+    if path is None:
+        if _LOADED_DATA_PATH is not None:
+            orders = []
+            _LOADED_DATA_PATH = None
+        return orders
+    if _LOADED_DATA_PATH != path:
+        orders = load_json_dataset("orders.json", required=False)
+        _LOADED_DATA_PATH = path
+    return orders
+
+
+_load_orders()
 
 
 def _parse_iso_date(date_value: Any) -> Optional[datetime]:
@@ -54,7 +69,7 @@ def get_order(order_id: str) -> Optional[Dict[str, Any]]:
     if not target:
         return None
 
-    for order in orders:
+    for order in _load_orders():
         if order.get("id") == target or order.get("order_id") == target:
             return _enrich_order(order)
 

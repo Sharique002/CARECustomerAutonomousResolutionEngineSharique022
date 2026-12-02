@@ -37,12 +37,23 @@ _REQUIRED_DATA_FILES = (
 )
 
 
-def _is_care_root(candidate: Path) -> bool:
+def _has_engine_modules(candidate: Path) -> bool:
     return (
         (candidate / "decision_engine.py").is_file()
         and (candidate / "agent" / "brain.py").is_file()
+    )
+
+
+def _is_care_root(candidate: Path) -> bool:
+    return (
+        _has_engine_modules(candidate)
         and (candidate / "data" / "customers.json").is_file()
     )
+
+
+def _is_packaged_install() -> bool:
+    parts = {part.lower() for part in Path(__file__).resolve().parts}
+    return "site-packages" in parts or "dist-packages" in parts
 
 
 def resolve_care_root(override: Optional[Path] = None) -> Optional[Path]:
@@ -60,8 +71,9 @@ def resolve_care_root(override: Optional[Path] = None) -> Optional[Path]:
     cwd = Path.cwd().resolve()
     candidates.extend([cwd, *cwd.parents])
 
-    here = Path(__file__).resolve()
-    candidates.extend([here.parent, *here.parents])
+    if not _is_packaged_install():
+        here = Path(__file__).resolve()
+        candidates.extend([here.parent, *here.parents])
 
     seen = set()
     for cand in candidates:
@@ -75,28 +87,36 @@ def resolve_care_root(override: Optional[Path] = None) -> Optional[Path]:
     return None
 
 
-def _ensure_care_on_path(care_root: Path) -> None:
+def _ensure_care_on_path(care_root: Optional[Path]) -> None:
+    if care_root is None:
+        return
     root_str = str(care_root)
-    if root_str not in sys.path:
-        sys.path.append(root_str)
+    if _has_engine_modules(care_root) and root_str not in sys.path:
+        sys.path.insert(0, root_str)
 
 
 def check_readiness(care_root_override: Optional[Path] = None) -> Dict[str, Any]:
     """
     Verify CARE integration readiness separately from process liveness.
 
+    Supports both local source checkouts and standalone packaged wheel deployments
+    (`care-engine` package + explicit `CARE_DATA_DIR` / `CARE_PROJECT_ROOT`).
     Returns sanitized status without exposing credentials, environment variables,
     or customer data.
     """
+    packaged = _is_packaged_install()
     care_root = resolve_care_root(care_root_override)
+
     checks: Dict[str, Any] = {
         "process": "alive",
         "care_root_found": care_root is not None,
+        "package_mode": "installed_package" if (packaged and care_root is None) else "local_repository",
         "imports_ok": False,
+        "data_dir_configured": False,
         "data_files_ok": False,
     }
 
-    if care_root is None:
+    if care_root_override is not None and care_root is None:
         return {
             "ready": False,
             "status": "error",
@@ -114,7 +134,19 @@ def check_readiness(care_root_override: Optional[Path] = None) -> Dict[str, Any]
         import utils.confidence_calculator  # noqa: F401
         import utils.result_formatter  # noqa: F401
         import utils.logger  # noqa: F401
+        from utils.runtime_paths import resolve_data_dir_with_source
+
         checks["imports_ok"] = True
+    except ModuleNotFoundError as exc:
+        return {
+            "ready": False,
+            "status": "error",
+            "message": (
+                f"Missing required CARE core dependency ({exc.name or 'care-engine'}). "
+                "Install 'care-engine' alongside 'tool-dev-care-support' or set CARE_PROJECT_ROOT."
+            ),
+            "details": checks,
+        }
     except Exception as exc:
         return {
             "ready": False,
@@ -123,7 +155,26 @@ def check_readiness(care_root_override: Optional[Path] = None) -> Dict[str, Any]
             "details": checks,
         }
 
-    data_dir = care_root / "data"
+    override_for_data = care_root_override if care_root_override is not None else care_root
+    data_dir, data_source = resolve_data_dir_with_source(override=override_for_data)
+    checks["data_dir_configured"] = data_dir is not None
+    if data_source:
+        checks["data_source"] = data_source
+    if data_dir is not None and care_root is None:
+        checks["care_root_found"] = True
+
+    if data_dir is None:
+        return {
+            "ready": False,
+            "status": "error",
+            "message": (
+                "CARE engine modules loaded, but CARE dataset directory is not configured. "
+                "Set CARE_DATA_DIR (or CARE_PROJECT_ROOT) to a directory containing "
+                "customers.json, orders.json, products.json, and knowledge-base.md."
+            ),
+            "details": checks,
+        }
+
     file_checks: Dict[str, bool] = {}
     all_files_ok = True
     for filename in _REQUIRED_DATA_FILES:
@@ -266,7 +317,6 @@ def process_care_support(
         )
 
     care_root = resolve_care_root(care_root_override)
-    assert care_root is not None
     _ensure_care_on_path(care_root)
 
     try:

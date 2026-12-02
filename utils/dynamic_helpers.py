@@ -14,6 +14,7 @@ from tools.order import get_order
 from tools.product import get_product as _tool_get_product
 from utils.inference_engine import InferenceEngine
 from utils.confidence_calculator import ConfidenceCalculator
+from utils.runtime_paths import load_json_dataset
 
 
 def get_customer_by_email(email: str) -> Optional[Dict[str, Any]]:
@@ -39,9 +40,7 @@ def find_relevant_order(
         return None, False
 
     try:
-        data_path = Path(__file__).parent.parent / "data" / "orders.json"
-        with open(data_path, "r", encoding="utf-8") as f:
-            orders = json.load(f)
+        orders = load_json_dataset("orders.json", required=True)
 
         customer_orders = [
             order for order in orders
@@ -98,9 +97,7 @@ def find_relevant_order(
 
 def _filter_orders_by_product(orders: list, product_hint: str) -> list:
     try:
-        data_path = Path(__file__).parent.parent / "data" / "products.json"
-        with open(data_path, "r", encoding="utf-8") as f:
-            products = json.load(f)
+        products = load_json_dataset("products.json", required=True)
 
         matching_products = []
         product_hint_lower = product_hint.lower()

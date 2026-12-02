@@ -79,6 +79,8 @@ def handle_rpc_request(
     req_id = request.get("id")
 
     if request.get("jsonrpc") != "2.0":
+        if not has_id:
+            return None
         return {
             "jsonrpc": "2.0",
             "id": req_id if isinstance(req_id, (str, int)) or req_id is None else None,
@@ -94,6 +96,8 @@ def handle_rpc_request(
 
     method = request.get("method")
     if not isinstance(method, str) or not method:
+        if not has_id:
+            return None
         return {
             "jsonrpc": "2.0",
             "id": req_id,

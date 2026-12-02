@@ -51,6 +51,7 @@ tmp/
 .pytest_cache/
 **/.venv/
 **/.anna/
+**/anna-tool-ids.js
 
 # Node
 node_modules/

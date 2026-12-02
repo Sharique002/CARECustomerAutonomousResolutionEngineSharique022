@@ -5,5 +5,22 @@
   "executa_type": "tool",
   "description": "CARE Customer Autonomous Resolution Engine Python Executa plugin.",
   "tool_id": "tool-dev-care-support",
-  "type": "python"
+  "type": "python",
+  "manifest_file": "protocol_manifest.json",
+  "distribution": {
+    "active": "local",
+    "profiles": {
+      "local": {
+        "type": "local",
+        "executable_name": "tool-dev-care-support",
+        "supports_protocol": true
+      },
+      "uv": {
+        "type": "uv",
+        "package_name": "tool-dev-care-support",
+        "executable_name": "tool-dev-care-support",
+        "supports_protocol": true
+      }
+    }
+  }
 }

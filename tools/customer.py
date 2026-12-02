@@ -5,15 +5,30 @@
 # =========================================================
 
 import copy
-import json
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-# Use Path for more robust path handling
-DATA_PATH = Path(__file__).parent.parent / "data" / "customers.json"
+from utils.runtime_paths import load_json_dataset, resolve_data_file
 
-with open(DATA_PATH, "r", encoding="utf-8") as f:
-    customers = json.load(f)
+_LOADED_DATA_PATH: Optional[Path] = None
+customers: list = []
+
+
+def _load_customers() -> list:
+    global customers, _LOADED_DATA_PATH
+    path = resolve_data_file("customers.json")
+    if path is None:
+        if _LOADED_DATA_PATH is not None:
+            customers = []
+            _LOADED_DATA_PATH = None
+        return customers
+    if _LOADED_DATA_PATH != path:
+        customers = load_json_dataset("customers.json", required=False)
+        _LOADED_DATA_PATH = path
+    return customers
+
+
+_load_customers()
 
 
 def _enrich_customer(customer: Dict[str, Any]) -> Dict[str, Any]:
@@ -43,7 +58,7 @@ def get_customer(email: str) -> Optional[Dict[str, Any]]:
     if not target:
         return None
 
-    for customer in customers:
+    for customer in _load_customers():
         if (customer.get("email") or "").strip().lower() == target:
             return _enrich_customer(customer)
 
@@ -59,7 +74,7 @@ def get_customer_by_id(customer_id: str) -> Optional[Dict[str, Any]]:
     if not target:
         return None
 
-    for customer in customers:
+    for customer in _load_customers():
         if customer.get("customer_id") == target or customer.get("id") == target:
             return _enrich_customer(customer)
 

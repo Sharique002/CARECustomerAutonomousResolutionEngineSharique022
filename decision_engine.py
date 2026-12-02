@@ -149,6 +149,39 @@ class DecisionEngine:
                 requires_escalation=True
             )
 
+        # REFUND STATUS INQUIRY (checked before registered/VIP override rules)
+        if 'refund_status' in issue:
+            if not order or not order.id:
+                steps.append('Refund status inquiry missing valid order')
+                return DecisionOutput(
+                    decision_type='ask',
+                    confidence=0.85,
+                    policy_applied='order_validation',
+                    reason='Order ID required to check refund status. Please provide your order ID.',
+                    reasoning_steps=steps,
+                    requires_escalation=False
+                )
+            steps.append(f'Order: {order.id} ({order.status})')
+            if order.refund_status == 'refunded':
+                steps.append('Refund already processed')
+                return DecisionOutput(
+                    decision_type='reply',
+                    confidence=0.95,
+                    policy_applied='return_policy',
+                    reason='Refund confirmed. Your refund will appear in 5-7 business days.',
+                    reasoning_steps=steps,
+                    requires_escalation=False
+                )
+            steps.append('Refund status inquiry - no refund currently recorded')
+            return DecisionOutput(
+                decision_type='reply',
+                confidence=0.85,
+                policy_applied='return_policy',
+                reason='No refund has been processed for this order yet. Please share your return or issue reason if you need to start one.',
+                reasoning_steps=steps,
+                requires_escalation=False
+            )
+
         # SHIPPING/TRANSIT INQUIRY (checked before generic 'inquiry' substring)
         if 'shipping' in issue or 'transit' in issue:
             if not order or not order.id:
@@ -167,6 +200,18 @@ class DecisionEngine:
                 confidence=0.85,
                 policy_applied='shipping_status_check',
                 reason='Order tracking information provided.',
+                reasoning_steps=steps,
+                requires_escalation=False
+            )
+
+        # AMBIGUOUS / GREETING / CONFLICTING INTENT CLARIFICATION
+        if 'clarification' in issue or issue in ('ask', 'other'):
+            steps.append('Request lacks clear actionable intent - asking for clarification')
+            return DecisionOutput(
+                decision_type='ask_clarification',
+                confidence=0.60,
+                policy_applied='standard_policy',
+                reason='Please provide more details about your issue to help us resolve it.',
                 reasoning_steps=steps,
                 requires_escalation=False
             )
@@ -252,15 +297,39 @@ class DecisionEngine:
                 requires_escalation=True
             )
 
-        # PRIORITY 4: REGISTERED DEVICE
-        if product and product.notes and 'registered' in product.notes.lower():
-            if customer and (customer.tier or '').lower() == 'vip' and customer.notes and 'pre-approved' in customer.notes.lower():
+        has_specific_return_reason = (
+            any(word in issue for word in ['wrong', 'incorrect', 'mismatch'])
+            or any(word in issue for word in ['defect', 'malfunction', 'fail', 'stop'])
+            or 'change_of_mind' in issue
+            or 'return' in issue
+        )
+        has_return_or_refund_claim = has_specific_return_reason or ('refund' in issue)
+
+        # PRIORITY 4: REGISTERED DEVICE (only applies to return/refund claims)
+        if has_return_or_refund_claim and product and product.notes and 'registered' in product.notes.lower():
+            if (
+                has_specific_return_reason
+                and customer
+                and (customer.tier or '').lower() == 'vip'
+                and customer.notes
+                and 'pre-approved' in customer.notes.lower()
+            ):
                 steps.append('VIP pre-approved exception overrides registered device policy')
                 return DecisionOutput(
                     decision_type='refund',
                     confidence=0.85,
                     policy_applied='vip_override_policy',
                     reason='VIP customer with pre-approved exception. Refund approved despite device registration.',
+                    reasoning_steps=steps,
+                    requires_escalation=False
+                )
+            if not has_specific_return_reason:
+                steps.append('Refund requested without specific eligibility reason - requesting clarification')
+                return DecisionOutput(
+                    decision_type='ask_clarification',
+                    confidence=0.65,
+                    policy_applied='return_policy',
+                    reason='Please clarify the reason for your refund request (e.g., damaged on arrival, defective, wrong item, or change of mind).',
                     reasoning_steps=steps,
                     requires_escalation=False
                 )
@@ -294,8 +363,14 @@ class DecisionEngine:
                     requires_escalation=True
                 )
 
-        # PRIORITY 6: VIP + EXCEPTION
-        if customer and (customer.tier or '').lower() == 'vip' and customer.notes and 'pre-approved' in customer.notes.lower():
+        # PRIORITY 6: VIP + EXCEPTION (requires a genuine return/refund reason, never greetings or unreasoned requests)
+        if (
+            has_specific_return_reason
+            and customer
+            and (customer.tier or '').lower() == 'vip'
+            and customer.notes
+            and 'pre-approved' in customer.notes.lower()
+        ):
             steps.append('VIP customer with pre-approved exception')
             return DecisionOutput(
                 decision_type='refund',
@@ -397,6 +472,16 @@ class DecisionEngine:
 
         # Change of mind
         if 'change_of_mind' in issue:
+            if product and product.returnable is False:
+                steps.append('Product marked non-returnable in catalog')
+                return DecisionOutput(
+                    decision_type='reject',
+                    confidence=0.90,
+                    policy_applied='return_policy',
+                    reason='This product is marked non-returnable per policy.',
+                    reasoning_steps=steps,
+                    requires_escalation=False
+                )
             if days_left is None:
                 if order.status == 'processing':
                     steps.append('Order still processing - suggest cancellation instead of return')

@@ -5,15 +5,30 @@
 # =========================================================
 
 import copy
-import json
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-# Use Path for more robust path handling
-DATA_PATH = Path(__file__).parent.parent / "data" / "products.json"
+from utils.runtime_paths import load_json_dataset, resolve_data_file
 
-with open(DATA_PATH, "r", encoding="utf-8") as f:
-    products = json.load(f)
+_LOADED_DATA_PATH: Optional[Path] = None
+products: list = []
+
+
+def _load_products() -> list:
+    global products, _LOADED_DATA_PATH
+    path = resolve_data_file("products.json")
+    if path is None:
+        if _LOADED_DATA_PATH is not None:
+            products = []
+            _LOADED_DATA_PATH = None
+        return products
+    if _LOADED_DATA_PATH != path:
+        products = load_json_dataset("products.json", required=False)
+        _LOADED_DATA_PATH = path
+    return products
+
+
+_load_products()
 
 
 def _enrich_product(product: Dict[str, Any]) -> Dict[str, Any]:
@@ -45,7 +60,7 @@ def get_product(product_id: str) -> Optional[Dict[str, Any]]:
     if not target:
         return None
 
-    for product in products:
+    for product in _load_products():
         if product.get("id") == target or product.get("product_id") == target:
             return _enrich_product(product)
 

@@ -186,7 +186,9 @@ async def process_predefined_tickets(logger: Logger) -> tuple[int, int, int]:
     FailureTracker.clear_failures()
 
     # Load tickets
-    tickets_path = Path(__file__).parent / "data" / "tickets.json"
+    from utils.runtime_paths import resolve_data_file
+
+    tickets_path = resolve_data_file("tickets.json") or (Path(__file__).parent / "data" / "tickets.json")
 
     if not tickets_path.exists():
         logger.log("ERROR", "Tickets file not found", {"path": str(tickets_path)})

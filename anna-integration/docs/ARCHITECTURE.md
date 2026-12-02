@@ -38,8 +38,8 @@ Structured Anna InvokeResult (JSON-RPC result on stdout; logs isolated to stderr
 - `anna-integration/executas/care_support/manifest.py`: Declares `MANIFEST` for `tool-dev-care-support` and the `care_support` tool schema (`message` required; `customer_email`, `customer_id`, `order_id` optional) with truthful capability and simulation disclosures.
 - `anna-integration/executas/care_support/schemas.py`: Validates input arguments, sanitizes action summaries and fraud details to avoid unnecessary PII exposure, and builds `InvokeResult` envelopes (`{success, data, error, duration_ms}`).
 - `anna-integration/executas/care_support/errors.py`: Defines JSON-RPC 2.0 codes (`-32700`, `-32600`, `-32601`, `-32602`, `-32603`) and structured CARE domain error codes (`VALIDATION_ERROR`, `INVALID_IDENTITY`, `UNKNOWN_CUSTOMER`, `ORDER_NOT_FOUND`, `CARE_UNAVAILABLE`, `ACTION_EXECUTION_FAILED`, `INTERNAL_ERROR`).
-- `anna-integration/executas/care_support/adapter.py`: Resolves the CARE root dynamically (`CARE_PROJECT_ROOT` override or parent discovery), checks module/dataset readiness, instantiates `Logger(stream=sys.stderr)`, invokes CARE's pipeline, enforces identity/order authorization boundaries, and prevents failed actions from reporting completion.
-- `anna-integration/manifest.json`, `app.json`, `bundle/`: Schema-4 Anna App wrapper enabling `anna-app validate --strict` and `anna-app dev` local harness execution.
+- `anna-integration/executas/care_support/adapter.py`: Resolves data/root configuration cleanly via `utils.runtime_paths` (`CARE_DATA_DIR` / `CARE_PROJECT_ROOT` / `CARE_LOG_DIR`), verifies shared `care-engine` imports separately from dataset readiness, invokes CARE's pipeline, enforces identity/order authorization boundaries, and prevents failed actions from reporting completion.
+- `anna-integration/manifest.json`, `app.json`, `bundle/`: Schema-4 Anna App wrapper (`slug: "care-customer-support"`, `bundled_executas`, `"tool_id": "bundled:care-support"`, `#care-order-id` UI field, and `anna.tools.list()` resolution) validated by `anna-app validate --strict`.
 
 ## Security & Truthfulness Boundaries
 

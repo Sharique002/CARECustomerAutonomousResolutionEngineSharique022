@@ -80,6 +80,35 @@ All bugs below were verified and reproduced directly against the baseline CARE c
 - **Fix:** When `override` or `CARE_PROJECT_ROOT` is explicitly specified, `resolve_care_root` checks only that path and returns `None` if invalid.
 - **Regression Test:** `tests/test_error_handling.py::test_care_import_and_data_readiness_failure`.
 
+### BUG-010: `DecisionEngine` Priority 4/6 Ordering Shadowed `refund_status` & VIP Rules Triggered on Greetings (`decision_engine.py`, `utils/input_parser.py`)
+- **Affected Component:** `decision_engine.py` (`DecisionEngine.process_ticket`), `utils/input_parser.py` (`parse_user_input`)
+- **Incorrect Behavior:**
+  1. `refund_status` inquiries matched Priority 4 (`product["registered"]` -> `reject` `"Used/registered item"`) before reaching `refund_status` evaluation (e.g., `henry.marsh@email.com` asking `"What is my refund status?"` for `ORD-1008`).
+  2. VIP (`customer.tier == "vip"`) and pre-approved (`customer.pre_approved`) customers sending bare greetings (`"hi"`) or ambiguous messages matched Priority 6 (`approve_vip` `"VIP / pre-approved automatic approval"`) -> approving a simulated `refund` instead of asking for clarification.
+  3. Unreturnable products (`product.returnable is False`) in `change_of_mind` were not explicitly rejected before window checks, and conflicting intents (`"should I cancel or return..."`) were misrouted.
+- **Root Cause:** Broad Priority 4 (`registered`) and Priority 6 (`vip` / `pre_approved`) branches ran before `refund_status` / clarification guards and did not verify a specific return/refund intent or return reason.
+- **Fix:** Moved `refund_status` evaluation ahead of Priority 4 and Priority 6; added an early clarification branch (`clarification` / `ask` / `other`); gated Priority 4 (`registered`) on explicit return/refund claim terms and gated Priority 6 / Priority 4 VIP overrides on explicit return/defect reasons; enforced `product.returnable is False` rejection in `change_of_mind`; improved `parse_user_input` for pure greetings and explicit conflicting intents while preserving normal cancellations (`TKT-012`).
+- **Regression Tests:** `tests/test_decision_engine_audit_regressions.py` (`10` audit regression cases).
+
+### BUG-011: Stale Executable Actions & Inconsistent `action_status` After `ask_clarification` Downgrade (`utils/result_formatter.py`)
+- **Affected Component:** `utils/result_formatter.py` (`ResultFormatter.format_result`, `_derive_action_status`)
+- **Incorrect Behavior:** When `ResultFormatter` downgraded an inferred low-confidence `refund`/`cancel`/`reject`/`reply` decision to `ask_clarification`, it changed `decision_type` but preserved stale `actions` (such as `refund` or `reply`) and left `action_status` as `"simulated"` or `"drafted"` instead of `"pending"`, while also leaving `policy_applied` from the pre-downgrade branch.
+- **Root Cause:** Confidence downgrade mutated `decision` metadata without replacing `actions` via `execute_action` or updating `_derive_action_status` / `policy_applied` / `requires_escalation`.
+- **Fix:** Synchronized downgrades in `ResultFormatter.format_result()` by replacing stale non-escalation `actions` with a `pending` `ask_clarification` entry from `tools.actions.execute_action`, updating `policy_applied = "standard_policy"`, `requires_escalation = False`, and ensuring `_derive_action_status` returns `"pending"` for all `ask` / `ask_clarification` decisions.
+- **Regression Tests:** `tests/test_decision_engine_audit_regressions.py::test_low_confidence_inferred_refund_clears_stale_refund_actions`, `test_low_confidence_inferred_reply_clears_stale_reply_actions`, `test_escalation_with_low_confidence_preserved`.
+
+### BUG-012: Anna App Manifest Schema & Executa Reference Gaps (`anna-integration/app.json`, `manifest.json`, `executa.json`, `bundle/*`)
+- **Affected Components:** `anna-integration/app.json`, `manifest.json`, `executas/care_support/executa.json`, `bundle/index.html`, `bundle/app.js`, `executas/care_support/main.py`
+- **Incorrect Behavior:** `app.json` lacked required `slug`, `version`, and `bundled_executas`; `manifest.json` hardcoded dev-only `tool-dev-care-support` instead of `bundled:care-support` and referenced nonexistent `dev.fixtures: ["fixtures/*.jsonl"]`; `executa.json` lacked `distribution` / `manifest_file`; the bundle UI lacked an `order_id` field (`#care-order-id`) and dynamic tool discovery (`anna.tools.list`); and JSON-RPC frames with invalid `jsonrpc` or `method` lacking `id` emitted error responses instead of observing notification silence.
+- **Fix:** Updated `app.json`, `manifest.json`, `executa.json`, created `protocol_manifest.json`, added `#care-order-id` and `resolveToolId()` in `bundle/`, ignored generated `anna-tool-ids.js` in `.gitignore`, and suppressed responses on invalid requests without `id` in `main.py`.
+- **Regression Tests:** `tests/test_manifest.py`, `tests/test_protocol.py`.
+
+### BUG-013: Standalone Executa Wheel Omitted `care-engine` Modules & Assumed Monorepo `data/` Layout (`pyproject.toml`, `utils/runtime_paths.py`, `tools/*`, `adapter.py`)
+- **Affected Components:** Root `pyproject.toml`, `agent`/`tools`/`utils` packages, `utils/runtime_paths.py`, `executas/care_support/{pyproject.toml,adapter.py}`
+- **Incorrect Behavior:** Building a wheel for `executas/care_support` excluded `decision_engine`, `agent`, `tools`, and `utils`, failing with `CARE_UNAVAILABLE` when installed outside the `CARE-Agent` checkout; top-level JSON loads in `tools/*.py` also crashed on import if run without a monorepo `data/` directory.
+- **Fix:** Added root `care-engine` package (`pyproject.toml` + `__init__.py` markers) excluding `data/*.json` customer PII, implemented explicit path resolution (`CARE_DATA_DIR`, `CARE_PROJECT_ROOT`, `CARE_LOG_DIR`) in `utils/runtime_paths.py`, made dataset loads non-crashing on import, and declared `care-engine>=1.0.0` in `executas/care_support/pyproject.toml`.
+- **Regression Test:** `tests/test_packaging.py::test_wheel_excludes_customer_data_and_runs_isolated_outside_repo`.
+
 ## Known Remaining Limitations (Not Modified by Design)
 
 1. **Simulated Business Execution:** `data/*.json` is a static local dataset (`10` customers, `15` orders, `8` products, `20` predefined tickets). No live payment gateway, order management system, email provider, or CRM is integrated; actions are truthfully reported as `simulated`, `recommended`, `drafted`, or `pending`.

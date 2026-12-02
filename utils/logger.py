@@ -11,12 +11,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, TextIO
 
+from utils.runtime_paths import resolve_logs_dir
+
 
 class Logger:
     def __init__(self, stream: Optional[TextIO] = None, quiet: bool = False):
-        self.logs_dir = Path(__file__).parent.parent / "logs"
+        self.logs_dir = resolve_logs_dir()
         self.audit_file = self.logs_dir / "audit_log.jsonl"
-        self.logs_dir.mkdir(exist_ok=True)
+        self.logs_dir.mkdir(parents=True, exist_ok=True)
         self.stream = stream
         self.quiet = quiet
         self._lock = threading.Lock()

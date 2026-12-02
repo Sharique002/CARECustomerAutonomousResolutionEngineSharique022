@@ -30,19 +30,30 @@ $env:PATH = "D:\files\OneDrive\Desktop\CARE-Agent\.venv\Scripts;$env:PATH"
 ```
 
 Optional environment variables:
-- `CARE_PROJECT_ROOT`: Explicit path to the CARE root directory (auto-discovered when omitted).
+- `CARE_DATA_DIR`: Explicit directory containing `customers.json`, `orders.json`, `products.json`, `tickets.json`, and `knowledge-base.md` (required when running the installed wheel outside the repository).
+- `CARE_PROJECT_ROOT`: Explicit path to a CARE project directory (checked for CARE modules and fallback `data/`).
+- `CARE_LOG_DIR`: Explicit writable directory for `audit_log.jsonl` and `failed_cases_log.json` (defaults cleanly to a temp fallback when installed in read-only environments).
 - `CARE_CORS_ORIGINS`: Comma-separated allowed origins for `server.py` (defaults to `http://localhost:3000,http://127.0.0.1:3000,http://localhost:5180,http://127.0.0.1:5180`).
 
-## 3. Setup & Sync
+## 3. Setup, Sync & Standalone Wheel Packaging
 
-Sync the standalone Python Executa project:
+Sync the standalone Python Executa project (including the shared `care-engine` package from the repository root):
 
 ```powershell
 cd D:\files\OneDrive\Desktop\CARE-Agent\anna-integration
 uv sync --project executas\care_support --python D:\files\OneDrive\Desktop\CARE-Agent\.venv\Scripts\python.exe
 ```
 
-Note: `executas/care_support/pyproject.toml` declares `dependencies = []` (Python stdlib only), keeping runtime startup fast and self-contained.
+Packaging notes:
+- Root `pyproject.toml` builds **`care-engine`** (`decision_engine`, `agent`, `tools`, `utils`) **without bundling `data/*.json` customer datasets** so synthetic/customer PII is never shipped inside distributable wheels.
+- `anna-integration/executas/care_support/pyproject.toml` declares `dependencies = ["care-engine>=1.0.0"]` (`[tool.uv.sources]` maps `care-engine` editable in local development), while `anna-integration/app.json` declares `"slug": "care-customer-support"` and `"bundled_executas": {"care-support": {"path": "executas/care_support"}}` referenced via `"bundled:care-support"` in `manifest.json`.
+- To build standalone wheels into an external directory and run outside the repository:
+  ```powershell
+  uv build --wheel --out-dir dist .
+  uv build --wheel --out-dir dist anna-integration/executas/care_support
+  $env:CARE_DATA_DIR = "C:\path\to\care-datasets"
+  $env:CARE_LOG_DIR = "C:\path\to\writable-logs"
+  ```
 
 ## 4. Startup & Validation Commands
 

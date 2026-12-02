@@ -1,4 +1,4 @@
-"""Manifest, schema, and Anna configuration consistency tests."""
+"""Manifest, schema, bundle, and Anna configuration consistency tests."""
 
 from __future__ import annotations
 
@@ -45,16 +45,32 @@ def test_executa_json_and_pyproject_align_with_manifest(executa_dir: Path, integ
     assert executa_json["type"] == "python"
     assert executa_json["executa_type"] == "tool"
     assert executa_json["version"] == MANIFEST["version"]
+    assert executa_json["manifest_file"] == "protocol_manifest.json"
+    assert executa_json["distribution"]["active"] in executa_json["distribution"]["profiles"]
+
+    protocol_manifest = json.loads((executa_dir / "protocol_manifest.json").read_text("utf-8"))
+    assert protocol_manifest == MANIFEST
 
     pyproject = tomllib.loads((executa_dir / "pyproject.toml").read_text("utf-8"))
     assert pyproject["project"]["name"] == TOOL_ID
     assert TOOL_ID in pyproject["project"]["scripts"]
+    assert any(dep.startswith("care-engine") for dep in pyproject["project"]["dependencies"])
 
     app_manifest = json.loads((integration_root / "manifest.json").read_text("utf-8"))
     assert app_manifest["schema"] == 4
     req_ids = [item["tool_id"] for item in app_manifest["required_executas"]]
-    assert req_ids == [TOOL_ID]
+    assert req_ids == ["bundled:care-support"]
+    assert "fixtures" not in app_manifest.get("dev", {})
 
     app_meta = json.loads((integration_root / "app.json").read_text("utf-8"))
+    assert app_meta["slug"] == "care-customer-support"
+    assert app_meta["version"] == "1.0.0"
     assert app_meta["name"]
     assert app_meta["description"]
+    assert app_meta["bundled_executas"]["care-support"]["path"] == "executas/care_support"
+
+    index_html = (integration_root / "bundle" / "index.html").read_text("utf-8")
+    app_js = (integration_root / "bundle" / "app.js").read_text("utf-8")
+    assert "care-order-id" in index_html
+    assert "order_id" in app_js
+    assert "tools.list" in app_js

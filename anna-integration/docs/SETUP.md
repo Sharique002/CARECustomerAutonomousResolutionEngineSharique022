@@ -61,4 +61,4 @@ cd D:\files\OneDrive\Desktop\CARE-Agent
 
 - **First `uvx` cold start timeout in `anna-app dev`:** The first launch downloads `anna-app-runtime-local` (`lxml`, `primp`, etc.), which may exceed the 8-second bridge timeout once while populating `UV_CACHE_DIR`. Re-running `anna-app dev` uses the cached package and succeeds immediately.
 - **PowerShell JSON quoting for `--args`:** Escape inner double quotes (`\"`) when invoking `.cmd` shims from PowerShell, or use the interactive REPL (`anna-app executa dev --dir executas\care_support`).
-- **CARE root override:** Set `CARE_PROJECT_ROOT` to override automatic repository discovery when launching the Executa from another working directory.
+- **CARE data & log directory overrides:** Set `CARE_DATA_DIR` (required when running built `care-engine` + `tool-dev-care-support` wheels outside the repository, since wheels do not bundle `data/*.json` customer datasets), `CARE_LOG_DIR` (writable directory for `audit_log.jsonl`), or `CARE_PROJECT_ROOT` to override automatic repository discovery.

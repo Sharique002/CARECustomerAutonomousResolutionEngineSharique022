@@ -2,10 +2,10 @@
   "schema": 4,
   "required_executas": [
     {
-      "tool_id": "tool-dev-care-support"
+      "tool_id": "bundled:care-support"
     }
   ],
-  "system_prompt_addendum": "When assisting with customer support tickets, returns, cancellations, shipping inquiries, or policy checks, invoke the care_support tool on tool-dev-care-support. Pass the customer's natural-language message plus verified customer_email or customer_id (and order_id if provided). Never invent customer records, confidence scores, or completed transactions: always preserve CARE's returned decision, policy_applied, and action_status (simulated, recommended, drafted, or pending).",
+  "system_prompt_addendum": "When assisting with customer support tickets, returns, cancellations, shipping inquiries, or policy checks, invoke the care_support tool provided by the bundled CARE Customer Support Executa. Pass the customer's natural-language message plus verified customer_email or customer_id (and order_id if provided). Never invent customer records, confidence scores, or completed transactions: always preserve CARE's returned decision, policy_applied, and action_status (simulated, recommended, drafted, or pending).",
   "tags": [
     "customer-support",
     "autonomous-resolution",
@@ -24,11 +24,11 @@
         "default": true,
         "default_size": {
           "w": 640,
-          "h": 560
+          "h": 620
         },
         "min_size": {
           "w": 360,
-          "h": 320
+          "h": 340
         }
       }
     ],
@@ -36,9 +36,6 @@
     "state_merge": "last_writer_wins"
   },
   "dev": {
-    "fixtures": [
-      "fixtures/*.jsonl"
-    ],
     "seed_storage": {},
     "user_id": 1
   }

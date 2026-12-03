@@ -3,6 +3,7 @@
 export interface CareRequest {
   text: string;
   email?: string;
+  order_id?: string;
 }
 
 export interface ConfidenceBreakdown {
@@ -19,7 +20,20 @@ export interface FraudDetails {
   fraud_indicators?: string[];
 }
 
+export interface CareAction {
+  action: string;
+  result: Record<string, unknown>;
+}
+
+export interface CareOrderContext {
+  order_id?: string;
+  status?: string;
+  product_id?: string;
+  inferred?: boolean;
+}
+
 export interface CareResponse {
+  ticket_id?: string;
   decision_type: string;
   confidence: number;
   confidence_reason?: string;
@@ -33,46 +47,237 @@ export interface CareResponse {
   alternatives?: string;
   requires_escalation?: boolean;
   fraud_details?: FraudDetails;
+  actions?: CareAction[];
+  action_status?: string;
+  result_state?: string;
+  simulated?: boolean;
+  processing_time_ms?: number;
+  order_context?: CareOrderContext | null;
   error?: string;
   status?: string;
+  is_mock?: boolean;
+}
+
+export type CareApiErrorCode =
+  | "timeout"
+  | "network"
+  | "http"
+  | "invalid_response"
+  | "config";
+
+export class CareApiError extends Error {
+  readonly code: CareApiErrorCode;
+  readonly statusCode?: number;
+  readonly details?: string;
+
+  constructor(
+    code: CareApiErrorCode,
+    message: string,
+    statusCode?: number,
+    details?: string
+  ) {
+    super(message);
+    this.name = "CareApiError";
+    this.code = code;
+    this.statusCode = statusCode;
+    this.details = details;
+    Object.setPrototypeOf(this, CareApiError.prototype);
+  }
+}
+
+export interface ProcessRequestOptions {
+  apiBase?: string;
+  timeoutMs?: number;
+  fetchFn?: typeof fetch;
+  signal?: AbortSignal;
+}
+
+// ─── Configuration & Helpers ─────────────────────────────────
+
+const DEFAULT_API_BASE = "http://localhost:8000";
+const DEFAULT_TIMEOUT_MS = 15000;
+
+export function getApiBaseUrl(override?: string): string {
+  const raw = override ?? process.env.NEXT_PUBLIC_API_URL ?? DEFAULT_API_BASE;
+  return raw.trim().replace(/\/+$/, "") || DEFAULT_API_BASE;
+}
+
+export function isDemoMockEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return (
+    env.NODE_ENV !== "production" &&
+    env.NEXT_PUBLIC_CARE_DEMO_MODE === "true"
+  );
+}
+
+export function validateCareResponse(payload: unknown): CareResponse {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    throw new CareApiError(
+      "invalid_response",
+      "CARE API returned an invalid response payload."
+    );
+  }
+
+  const record = payload as Record<string, unknown>;
+  if (
+    typeof record.decision_type !== "string" ||
+    !record.decision_type.trim()
+  ) {
+    throw new CareApiError(
+      "invalid_response",
+      "CARE API response is missing a valid decision_type."
+    );
+  }
+
+  if (
+    typeof record.confidence !== "number" ||
+    !Number.isFinite(record.confidence) ||
+    record.confidence < 0 ||
+    record.confidence > 1
+  ) {
+    throw new CareApiError(
+      "invalid_response",
+      "CARE API response is missing a valid confidence score."
+    );
+  }
+
+  return payload as CareResponse;
+}
+
+function extractHttpErrorMessage(
+  status: number,
+  body: unknown
+): string {
+  if (body && typeof body === "object" && !Array.isArray(body)) {
+    const rec = body as Record<string, unknown>;
+    for (const key of ["detail", "error", "reason", "message"]) {
+      const value = rec[key];
+      if (typeof value === "string" && value.trim()) {
+        return value.trim();
+      }
+    }
+  }
+  return `CARE API request failed (HTTP ${status}).`;
 }
 
 // ─── API Client ───────────────────────────────────────────────
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
-
 export async function processRequest(
-  request: CareRequest
+  request: CareRequest,
+  options: ProcessRequestOptions = {}
 ): Promise<CareResponse> {
-  const response = await fetch(`${API_BASE}/process`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      input: request.text,
-      email: request.email || undefined,
-    }),
-  });
-
-  if (!response.ok) {
-    throw new Error(`Request failed with status ${response.status}`);
+  const trimmedText = request.text?.trim() ?? "";
+  if (!trimmedText) {
+    throw new CareApiError(
+      "config",
+      "Please enter a customer support message before submitting."
+    );
   }
 
-  return response.json();
+  const baseUrl = getApiBaseUrl(options.apiBase);
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const fetchFn = options.fetchFn ?? fetch;
+
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => controller.abort();
+  if (options.signal) {
+    if (options.signal.aborted) {
+      controller.abort();
+    } else {
+      options.signal.addEventListener("abort", onExternalAbort, { once: true });
+    }
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    const response = await fetchFn(`${baseUrl}/process`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        input: trimmedText,
+        email: request.email?.trim() || undefined,
+        order_id: request.order_id?.trim() || undefined,
+      }),
+      signal: controller.signal,
+    });
+
+    let parsedBody: unknown = null;
+    try {
+      parsedBody = await response.json();
+    } catch {
+      if (!response.ok) {
+        throw new CareApiError(
+          "http",
+          `CARE API returned HTTP ${response.status}.`,
+          response.status
+        );
+      }
+      throw new CareApiError(
+        "invalid_response",
+        "CARE API returned malformed JSON."
+      );
+    }
+
+    if (!response.ok) {
+      throw new CareApiError(
+        "http",
+        extractHttpErrorMessage(response.status, parsedBody),
+        response.status
+      );
+    }
+
+    return validateCareResponse(parsedBody);
+  } catch (error) {
+    if (error instanceof CareApiError) {
+      throw error;
+    }
+    if (timedOut) {
+      throw new CareApiError(
+        "timeout",
+        `CARE backend did not respond within ${Math.round(timeoutMs / 1000)}s. Please try again.`
+      );
+    }
+    if (error instanceof Error && error.name === "AbortError") {
+      throw new CareApiError("timeout", "The request was cancelled before completion.");
+    }
+    throw new CareApiError(
+      "network",
+      "Unable to reach the CARE backend service. Verify the API server is running and try again.",
+      undefined,
+      error instanceof Error ? error.message : String(error)
+    );
+  } finally {
+    clearTimeout(timer);
+    if (options.signal) {
+      options.signal.removeEventListener("abort", onExternalAbort);
+    }
+  }
 }
 
-// ─── Mock Data (for demo / when backend is unavailable) ──────
+// ─── Explicit Opt-In Dev Demo Data ───────────────────────────
 
 export function getMockResponse(text: string): CareResponse {
   const lower = text.toLowerCase();
 
-  if (lower.includes("fraud") || lower.includes("scam") || lower.includes("premium member")) {
+  if (
+    lower.includes("fraud") ||
+    lower.includes("scam") ||
+    lower.includes("premium member")
+  ) {
     return {
       decision_type: "escalate",
       confidence: 0.95,
       confidence_reason:
-        "High confidence due to clear fraud indicators and policy match.",
+        "Simulated demo fixture: clear fraud indicators and policy match.",
       confidence_breakdown: {
         data_completeness: 0.95,
         policy_clarity: 0.98,
@@ -81,19 +286,21 @@ export function getMockResponse(text: string): CareResponse {
       },
       policy_applied: "fraud_detection_policy",
       reason:
-        "Social engineering or fraud indicators detected (score: 0.85). Escalating for manual review.",
+        "Social engineering or fraud indicators detected (demo simulation).",
       reasoning_steps: [
-        "Issue type: refund_request",
-        "Customer tier: standard",
-        "Fraud score: 0.85",
+        "Simulated demo response (backend not contacted)",
         "Tier mismatch detected — customer claims Premium but is Standard",
-        "Fraud/social engineering detected — escalating",
+        "Escalation recommended for human review",
       ],
       inferred: false,
       inference_used: false,
       explanation:
-        "Our fraud detection system identified inconsistencies between the customer's claimed status and actual account tier. This has been escalated for human review to protect both the customer and our service.",
+        "DEMO SIMULATION: This local preview demonstrates how tier mismatch escalation is displayed.",
       requires_escalation: true,
+      action_status: "recommended",
+      result_state: "recommended",
+      simulated: true,
+      is_mock: true,
       fraud_details: {
         claimed_tier: "Premium",
         actual_tier: "Standard",
@@ -107,12 +314,16 @@ export function getMockResponse(text: string): CareResponse {
     };
   }
 
-  if (lower.includes("damaged") || lower.includes("broken") || lower.includes("defect")) {
+  if (
+    lower.includes("damaged") ||
+    lower.includes("broken") ||
+    lower.includes("defect")
+  ) {
     return {
       decision_type: "refund",
       confidence: 0.95,
       confidence_reason:
-        "High confidence — damaged item policy clearly applies.",
+        "Simulated demo fixture: damaged item policy scenario.",
       confidence_breakdown: {
         data_completeness: 0.98,
         policy_clarity: 0.95,
@@ -121,48 +332,21 @@ export function getMockResponse(text: string): CareResponse {
       },
       policy_applied: "damaged_item_policy",
       reason:
-        "Item arrived damaged. Full refund approved immediately without return required.",
+        "Damaged item refund policy applies (simulated demo evaluation; no payment processed).",
       reasoning_steps: [
-        "Issue type: damaged_item",
-        "Customer verified: C001 (VIP tier)",
-        "Order located: ORD-1001 (delivered)",
-        "Damaged item detected — refund override applied",
-        "Full refund approved per damaged item policy",
+        "Simulated demo response (backend not contacted)",
+        "Issue type: damaged",
+        "Damaged item policy evaluated",
       ],
       inferred: false,
       inference_used: false,
       explanation:
-        "Based on your request and our policies, your item qualifies for a full refund because it arrived with damage. No return is required — we'll process the refund immediately.",
+        "DEMO SIMULATION: This local preview shows how damaged-item policy evaluations appear.",
       requires_escalation: false,
-    };
-  }
-
-  if (lower.includes("wrong") || lower.includes("incorrect")) {
-    return {
-      decision_type: "refund",
-      confidence: 0.92,
-      confidence_reason:
-        "High confidence — wrong item within return window.",
-      confidence_breakdown: {
-        data_completeness: 0.9,
-        policy_clarity: 0.92,
-        risk_penalty: 0,
-        inference_penalty: 0,
-      },
-      policy_applied: "return_policy",
-      reason:
-        "Wrong item delivered. Free return and exchange/refund approved.",
-      reasoning_steps: [
-        "Issue type: wrong_item",
-        "Customer verified",
-        "Order within return window",
-        "Wrong item delivered — refund approved",
-      ],
-      inferred: false,
-      inference_used: false,
-      explanation:
-        "We confirmed that the wrong item was delivered to you. A free return label will be sent and your refund will process within 5-7 business days.",
-      requires_escalation: false,
+      action_status: "simulated",
+      result_state: "simulated",
+      simulated: true,
+      is_mock: true,
     };
   }
 
@@ -170,7 +354,8 @@ export function getMockResponse(text: string): CareResponse {
     return {
       decision_type: "cancel",
       confidence: 0.95,
-      confidence_reason: "Order is still processing — cancellation is possible.",
+      confidence_reason:
+        "Simulated demo fixture: processing order cancellation scenario.",
       confidence_breakdown: {
         data_completeness: 0.95,
         policy_clarity: 0.98,
@@ -179,46 +364,49 @@ export function getMockResponse(text: string): CareResponse {
       },
       policy_applied: "return_policy",
       reason:
-        "Order cancelled. Full refund will process in 5-7 business days.",
+        "Order eligible for cancellation (simulated demo evaluation; no OMS connected).",
       reasoning_steps: [
+        "Simulated demo response (backend not contacted)",
         "Issue type: cancellation",
         "Order status: processing",
-        "Order still processing — cancellation approved",
       ],
       inferred: false,
       inference_used: false,
       explanation:
-        "Your order was still being processed, so we were able to cancel it right away. Your full refund will appear in 5-7 business days.",
+        "DEMO SIMULATION: This local preview illustrates a simulated cancellation eligibility result.",
       requires_escalation: false,
+      action_status: "simulated",
+      result_state: "simulated",
+      simulated: true,
+      is_mock: true,
     };
   }
 
-  // Default: refund with inference
   return {
-    decision_type: "refund",
-    confidence: 0.88,
+    decision_type: "ask_clarification",
+    confidence: 0.65,
     confidence_reason:
-      "Good confidence — order inferred from recent purchase history.",
+      "Simulated demo fixture: clarification requested without backend.",
     confidence_breakdown: {
-      data_completeness: 0.85,
-      policy_clarity: 0.9,
+      data_completeness: 0.5,
+      policy_clarity: 0.5,
       risk_penalty: 0,
-      inference_penalty: -0.05,
+      inference_penalty: 0,
     },
-    policy_applied: "return_policy",
-    reason:
-      "Manufacturing defect within return window. Refund approved.",
+    policy_applied: "standard_policy",
+    reason: "Additional order and issue details required (simulated demo).",
     reasoning_steps: [
-      "Order inferred from recent purchase due to missing product details",
-      "Issue type: product_defect",
-      "Customer verified: standard tier",
-      "Order located via inference",
-      "Defect within return window — refund approved",
+      "Simulated demo response (backend not contacted)",
+      "Clarification requested",
     ],
-    inferred: true,
-    inference_used: true,
+    inferred: false,
+    inference_used: false,
     explanation:
-      "Based on your recent purchase history, we identified the most likely order and confirmed it's within the return window. Your refund has been approved for the manufacturing defect.",
+      "DEMO SIMULATION: Connect a live CARE backend to evaluate real orders and policies.",
     requires_escalation: false,
+    action_status: "pending",
+    result_state: "needs_info",
+    simulated: true,
+    is_mock: true,
   };
 }

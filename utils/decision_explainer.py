@@ -38,6 +38,10 @@ class DecisionExplainer:
             DecisionExplainer._explain_refund(
                 explanation, issue_type, customer_tier, order_status, return_window_days
             )
+        elif decision == "cancel":
+            DecisionExplainer._explain_cancel(explanation, order_status)
+        elif decision == "reject":
+            DecisionExplainer._explain_reject(explanation, issue_type, policy_applied)
         elif decision == "escalate":
             DecisionExplainer._explain_escalate(
                 explanation, issue_type, customer_tier, warranty_months
@@ -47,7 +51,7 @@ class DecisionExplainer:
         elif decision == "ask_clarification":
             DecisionExplainer._explain_ask(explanation, issue_type)
         elif decision == "reply":
-            DecisionExplainer._explain_reply(explanation)
+            DecisionExplainer._explain_reply(explanation, issue_type, policy_applied)
         else:
             explanation.append(f"Decision made under {policy_applied}.")
 
@@ -57,6 +61,24 @@ class DecisionExplainer:
             explanation.append(f"Confidence: {int(confidence * 100)}%")
 
         return " ".join(explanation)
+
+    @staticmethod
+    def _explain_cancel(explanation: List[str], status: Optional[str]) -> None:
+        """Explain cancellation evaluation."""
+        status_label = status or "processing"
+        explanation.append(
+            f"Order status is {status_label}. Eligible for cancellation under return policy (simulated evaluation)."
+        )
+
+    @staticmethod
+    def _explain_reject(explanation: List[str], issue_type: str, policy_applied: str) -> None:
+        """Explain rejection decision."""
+        if policy_applied == "order_ownership_validation":
+            explanation.append("Order ownership validation failed; access to external order records denied.")
+        elif issue_type == "cancellation":
+            explanation.append("Order has already progressed past cancellation eligibility.")
+        else:
+            explanation.append(f"Request does not meet eligibility criteria under {policy_applied}.")
 
     @staticmethod
     def _explain_refund(explanation: List[str], issue_type: str, tier: str, status: str, days: int) -> None:
@@ -88,13 +110,24 @@ class DecisionExplainer:
     @staticmethod
     def _explain_ask(explanation: List[str], issue_type: str) -> None:
         """Explain clarification request."""
-        explanation.append("Insufficient information to make automatic decision.")
-        explanation.append("Requesting clarification from customer.")
+        if issue_type in ("order_status", "shipping_inquiry", "refund_status"):
+            explanation.append("Specific order information is required before checking status.")
+            explanation.append("Requesting order identification or clarification from customer.")
+        else:
+            explanation.append("Insufficient information to make automatic decision.")
+            explanation.append("Requesting clarification from customer.")
 
     @staticmethod
-    def _explain_reply(explanation: List[str]) -> None:
+    def _explain_reply(explanation: List[str], issue_type: str = "inquiry", policy_applied: str = "") -> None:
         """Explain reply decision."""
-        explanation.append("Providing informational response from knowledge base.")
+        if policy_applied == "order_status_check" or issue_type == "order_status":
+            explanation.append("Providing verified order status details from order records.")
+        elif policy_applied == "shipping_status_check" or issue_type == "shipping_inquiry":
+            explanation.append("Providing verified shipping/delivery details from order records.")
+        elif issue_type == "refund_status":
+            explanation.append("Providing verified refund status details from order records.")
+        else:
+            explanation.append("Providing informational response from knowledge base.")
 
     @staticmethod
     def explain_alternatives(
@@ -123,12 +156,12 @@ class DecisionExplainer:
     def _reason_for_rejection(alt: str, chosen: str, issue_type: str, tier: str, conf: float) -> str:
         """Reason why alternative was rejected."""
         if alt == "refund":
-            if issue_type not in ["damaged", "wrong_item", "defective"]:
+            if issue_type not in ["damaged", "wrong_item", "defective", "change_of_mind"]:
                 return "issue type does not qualify"
             if conf < 0.7:
                 return "confidence too low"
         elif alt == "escalate":
-            if issue_type in ["inquiry", "shipping_inquiry"]:
+            if issue_type in ["inquiry", "shipping_inquiry", "order_status", "refund_status"]:
                 return "routine matter, no escalation needed"
             if conf > 0.8:
                 return "sufficient confidence for direct decision"

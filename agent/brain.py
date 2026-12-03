@@ -287,7 +287,14 @@ class AgentBrain:
             ticket = Ticket(
                 id=ticket_dict.get("id") or ticket_dict.get("ticket_id") or "",
                 issue_type=ticket_dict.get("issue_type", ""),
-                body=ticket_dict.get("body", "")
+                body=ticket_dict.get("body", ""),
+                metadata={
+                    "missing_info": ticket_dict.get("missing_info"),
+                    "candidate_order_ids": ticket_dict.get("candidate_order_ids") or [],
+                    "explicit_order_requested": ticket_dict.get("explicit_order_requested"),
+                    "product_hint": ticket_dict.get("product_hint"),
+                    "order_resolution_status": ticket_dict.get("order_resolution_status"),
+                },
             )
 
             customer = None
@@ -316,7 +323,9 @@ class AgentBrain:
                     status=order_dict.get("status", "unknown"),
                     refund_status=order_dict.get("refund_status"),
                     notes=order_dict.get("notes"),
-                    return_deadline=return_deadline
+                    return_deadline=return_deadline,
+                    order_date=order_dict.get("order_date"),
+                    delivery_date=order_dict.get("delivery_date"),
                 )
 
             product = None

@@ -1,19 +1,15 @@
 # =========================================================
 # CARE — Customer Autonomous Resolution Engine
 # Module: Dynamic Ticket Helpers
-# Description: Functions to support real user input pipeline
+# Description: Identity verification, order resolution, and ticket building
 # =========================================================
 
 import copy
-import json
-from pathlib import Path
-from typing import Dict, Optional, Any
 from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
+
 from tools.customer import get_customer, get_customer_by_id as _tool_get_customer_by_id
-from tools.order import get_order
 from tools.product import get_product as _tool_get_product
-from utils.inference_engine import InferenceEngine
-from utils.confidence_calculator import ConfidenceCalculator
 from utils.runtime_paths import load_json_dataset
 
 
@@ -29,68 +25,155 @@ def get_customer_by_id(customer_id: str) -> Optional[Dict[str, Any]]:
     return _tool_get_customer_by_id(customer_id)
 
 
+def resolve_order_for_customer(
+    customer_id: str,
+    product_hint: Optional[str] = None,
+    allow_inference: bool = True,
+    explicit_order_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Resolve an order strictly within the verified customer's ownership boundary.
+
+    Returns a dict containing:
+    - order: deep-copied order dict or None
+    - inferred: bool (True only when controlled single-order inference occurred)
+    - status: 'matched' | 'unknown_order' | 'unauthorized_order' | 'multiple_orders'
+              | 'product_mismatch' | 'no_orders' | 'inference_disabled' | 'missing_customer'
+    - candidate_order_ids: safe list of this verified customer's own order IDs when ambiguous
+    - missing_info: structured clarification hint when order is None
+    """
+    if not customer_id:
+        return {
+            "order": None,
+            "inferred": False,
+            "status": "missing_customer",
+            "candidate_order_ids": [],
+            "missing_info": "customer_identity",
+        }
+
+    orders = load_json_dataset("orders.json", required=True)
+    customer_orders = [
+        order for order in orders if order.get("customer_id") == customer_id
+    ]
+
+    if explicit_order_id:
+        target = explicit_order_id.strip().upper()
+        for order in customer_orders:
+            oid = (order.get("order_id") or order.get("id") or "").upper()
+            if oid == target:
+                return {
+                    "order": copy.deepcopy(order),
+                    "inferred": False,
+                    "status": "matched",
+                    "candidate_order_ids": [oid],
+                    "missing_info": None,
+                }
+
+        # Check whether the order belongs to a different customer without leaking details
+        exists_for_other = any(
+            (order.get("order_id") or order.get("id") or "").upper() == target
+            for order in orders
+        )
+        return {
+            "order": None,
+            "inferred": False,
+            "status": "unauthorized_order" if exists_for_other else "unknown_order",
+            "candidate_order_ids": [],
+            "missing_info": "valid_owned_order_id",
+        }
+
+    if not customer_orders:
+        return {
+            "order": None,
+            "inferred": False,
+            "status": "no_orders",
+            "candidate_order_ids": [],
+            "missing_info": "order_id",
+        }
+
+    if product_hint:
+        matching_orders = _filter_orders_by_product(customer_orders, product_hint)
+        if len(matching_orders) == 1:
+            oid = matching_orders[0].get("order_id") or matching_orders[0].get("id")
+            return {
+                "order": copy.deepcopy(matching_orders[0]),
+                "inferred": False,
+                "status": "matched",
+                "candidate_order_ids": [oid] if oid else [],
+                "missing_info": None,
+            }
+        if len(matching_orders) > 1:
+            cand_ids = [
+                str(o.get("order_id") or o.get("id"))
+                for o in matching_orders
+                if o.get("order_id") or o.get("id")
+            ]
+            return {
+                "order": None,
+                "inferred": False,
+                "status": "multiple_orders",
+                "candidate_order_ids": cand_ids,
+                "missing_info": "order_selection",
+            }
+        return {
+            "order": None,
+            "inferred": False,
+            "status": "product_mismatch",
+            "candidate_order_ids": [],
+            "missing_info": "matching_order_for_product",
+        }
+
+    if not allow_inference:
+        return {
+            "order": None,
+            "inferred": False,
+            "status": "inference_disabled",
+            "candidate_order_ids": [],
+            "missing_info": "order_id",
+        }
+
+    # Never guess among multiple candidate orders without an explicit order ID or product hint
+    if len(customer_orders) > 1:
+        cand_ids = [
+            str(o.get("order_id") or o.get("id"))
+            for o in customer_orders
+            if o.get("order_id") or o.get("id")
+        ]
+        return {
+            "order": None,
+            "inferred": False,
+            "status": "multiple_orders",
+            "candidate_order_ids": cand_ids,
+            "missing_info": "order_selection",
+        }
+
+    return {
+        "order": copy.deepcopy(customer_orders[0]),
+        "inferred": True,
+        "status": "matched",
+        "candidate_order_ids": [
+            str(customer_orders[0].get("order_id") or customer_orders[0].get("id"))
+        ],
+        "missing_info": None,
+    }
+
+
 def find_relevant_order(
     customer_id: str,
     product_hint: Optional[str] = None,
     prefer_recent: bool = True,
     allow_inference: bool = True,
     explicit_order_id: Optional[str] = None,
-) -> tuple[Optional[Dict[str, Any]], bool]:
-    if not customer_id:
-        return None, False
-
+) -> Tuple[Optional[Dict[str, Any]], bool]:
+    """Backward-compatible wrapper around `resolve_order_for_customer`."""
     try:
-        orders = load_json_dataset("orders.json", required=True)
-
-        customer_orders = [
-            order for order in orders
-            if order.get("customer_id") == customer_id
-        ]
-
-        if explicit_order_id:
-            target = explicit_order_id.strip().upper()
-            for order in customer_orders:
-                oid = (order.get("order_id") or order.get("id") or "").upper()
-                if oid == target:
-                    return copy.deepcopy(order), False
-            # Explicit order ID was requested but not found for this customer
-            return None, False
-
-        if not customer_orders:
-            return None, False
-
-        if product_hint:
-            matching_orders = _filter_orders_by_product(customer_orders, product_hint)
-            if matching_orders:
-                matching_orders.sort(
-                    key=lambda o: o.get("order_date") or "",
-                    reverse=True
-                )
-                return copy.deepcopy(matching_orders[0]), False
-            # Product was explicitly named, do not silently substitute an unrelated product
-            return None, False
-
-        if not allow_inference:
-            return None, False
-
-        delivered = [
-            o for o in customer_orders
-            if o.get("status") == "delivered"
-        ]
-        if delivered:
-            delivered.sort(
-                key=lambda o: o.get("delivery_date") or o.get("order_date") or "",
-                reverse=True
-            )
-            return copy.deepcopy(delivered[0]), True
-
-        customer_orders.sort(
-            key=lambda o: o.get("order_date") or "",
-            reverse=True
+        resolved = resolve_order_for_customer(
+            customer_id=customer_id,
+            product_hint=product_hint,
+            allow_inference=allow_inference,
+            explicit_order_id=explicit_order_id,
         )
-
-        return copy.deepcopy(customer_orders[0]), True
-
+        return resolved["order"], bool(resolved["inferred"])
     except Exception:
         return None, False
 
@@ -98,7 +181,6 @@ def find_relevant_order(
 def _filter_orders_by_product(orders: list, product_hint: str) -> list:
     try:
         products = load_json_dataset("products.json", required=True)
-
         matching_products = []
         product_hint_lower = product_hint.lower()
 
@@ -109,11 +191,7 @@ def _filter_orders_by_product(orders: list, product_hint: str) -> list:
             if product_hint_lower in product_name or product_name in product_hint_lower:
                 matching_products.append(product_id)
 
-        return [
-            o for o in orders
-            if o.get("product_id") in matching_products
-        ]
-
+        return [o for o in orders if o.get("product_id") in matching_products]
     except Exception:
         return []
 
@@ -122,8 +200,15 @@ def create_dynamic_ticket(
     parsed_input: Dict[str, Any],
     customer: Dict[str, Any],
     order: Optional[Dict[str, Any]] = None,
-    inferred: bool = False
-) -> tuple[Dict[str, Any], bool]:
+    inferred: bool = False,
+    *,
+    order_resolution: Optional[Dict[str, Any]] = None,
+    explicit_order_id: Optional[str] = None,
+) -> Tuple[Dict[str, Any], bool]:
+    """
+    Construct a ticket using evidence-based clarification rather than discarding
+    explicit validated intents below an arbitrary parser confidence threshold.
+    """
     ticket_id = f"dynamic_{datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}"
     customer_id = customer.get("customer_id") or customer.get("id")
     order_id = order.get("order_id") or order.get("id") if order else None
@@ -132,11 +217,32 @@ def create_dynamic_ticket(
     confidence = parsed_input.get("confidence", 0.5)
     issue_type = parsed_input.get("issue_type", "inquiry")
     intent = parsed_input.get("intent", "inquiry")
+    resolution_status = (
+        order_resolution.get("status")
+        if isinstance(order_resolution, dict)
+        else ("matched" if order else "unspecified")
+    )
+    missing_info = (
+        order_resolution.get("missing_info")
+        if isinstance(order_resolution, dict)
+        else None
+    )
+    candidate_ids: List[str] = (
+        list(order_resolution.get("candidate_order_ids") or [])
+        if isinstance(order_resolution, dict)
+        else []
+    )
+    req_order = explicit_order_id or parsed_input.get("order_id_hint")
 
-    if confidence < 0.6 and intent == "refund_request":
+    # Targeted evidence-based clarification rules (preserve explicit intents when order/policy is valid)
+    if parsed_input.get("is_conflicting"):
         issue_type = "ask_clarification"
-    elif confidence < 0.6:
-        issue_type = "ask_clarification"
+        missing_info = "conflicting_intent"
+    elif issue_type == "ask_clarification":
+        missing_info = missing_info or "issue_details"
+    elif order is None and issue_type != "inquiry":
+        if resolution_status in ("multiple_orders", "product_mismatch", "unknown_order", "unauthorized_order", "no_orders"):
+            missing_info = missing_info or resolution_status
 
     ticket = {
         "ticket_id": ticket_id,
@@ -155,35 +261,38 @@ def create_dynamic_ticket(
         "parsing_confidence": confidence,
         "user_intent": intent,
         "urgency": parsed_input.get("urgency", "normal"),
-        "inferred": inferred
+        "inferred": inferred,
+        "order_resolution_status": resolution_status,
+        "missing_info": missing_info,
+        "candidate_order_ids": candidate_ids,
+        "explicit_order_requested": req_order,
+        "product_hint": parsed_input.get("product_hint"),
+        "is_conflicting": bool(parsed_input.get("is_conflicting")),
+        "is_ambiguous": bool(parsed_input.get("is_ambiguous")),
     }
 
     return ticket, inferred
 
 
 def _generate_subject(parsed_input: Dict[str, Any], issue_type: str) -> str:
-    issue = parsed_input.get("issue_type", "inquiry")
+    issue = issue_type or parsed_input.get("issue_type", "inquiry")
     product = parsed_input.get("product_hint")
 
-    if issue_type == "ask_clarification":
+    if issue == "ask_clarification":
         return "Clarification needed"
 
-    parts = []
-
-    if issue == "damaged":
-        parts.append("Damaged item")
-    elif issue == "defective":
-        parts.append("Defective product")
-    elif issue == "wrong_item":
-        parts.append("Wrong item received")
-    elif issue == "cancellation":
-        parts.append("Cancellation request")
-    elif issue == "refund_status":
-        parts.append("Refund status inquiry")
-    elif issue == "shipping_inquiry":
-        parts.append("Shipping inquiry")
-    else:
-        parts.append("Customer inquiry")
+    labels = {
+        "damaged": "Damaged item",
+        "defective": "Defective product",
+        "wrong_item": "Wrong item received",
+        "cancellation": "Cancellation request",
+        "refund_status": "Refund status inquiry",
+        "shipping_inquiry": "Shipping inquiry",
+        "order_status": "Order status inquiry",
+        "change_of_mind": "Return request",
+        "refund": "Refund request",
+    }
+    parts = [labels.get(issue, "Customer inquiry")]
 
     if product:
         parts.append(f"({product})")
@@ -196,12 +305,15 @@ def _map_tier_to_ticket_tier(customer_tier: str) -> int:
         "vip": 1,
         "premium": 2,
         "standard": 1,
-        "basic": 1
+        "basic": 1,
     }
-    return tier_map.get(customer_tier, 1)
+    return tier_map.get((customer_tier or "").lower(), 1)
 
 
-def validate_user_input(email: Optional[str] = None, customer_id: Optional[str] = None) -> tuple[bool, str]:
+def validate_user_input(
+    email: Optional[str] = None,
+    customer_id: Optional[str] = None,
+) -> Tuple[bool, str]:
     clean_email = email.strip() if isinstance(email, str) and email.strip() else None
     clean_id = customer_id.strip() if isinstance(customer_id, str) and customer_id.strip() else None
 
@@ -235,11 +347,15 @@ def normalize_policy_name(policy: str) -> str:
         "refund_policy",
         "knowledge_base_inquiry",
         "shipping_status_check",
+        "order_status_check",
         "order_validation",
+        "order_ownership_validation",
+        "product_validation",
         "input_validation",
         "identity_validation",
         "cancellation_policy",
-        "standard_policy"
+        "clarification_required",
+        "standard_policy",
     }
 
     if not policy or not isinstance(policy, str):
@@ -252,25 +368,31 @@ def normalize_policy_name(policy: str) -> str:
 
     if "vip" in policy_lower or "override" in policy_lower:
         return "vip_override_policy"
-    elif "fraud" in policy_lower:
+    if "fraud" in policy_lower:
         return "fraud_detection_policy"
-    elif "warranty" in policy_lower:
+    if "warranty" in policy_lower:
         return "warranty_escalation_policy"
-    elif "damaged" in policy_lower or "damage" in policy_lower:
+    if "damaged" in policy_lower or "damage" in policy_lower:
         return "damaged_item_policy"
-    elif "shipping" in policy_lower:
+    if "order_status" in policy_lower:
+        return "order_status_check"
+    if "shipping" in policy_lower:
         return "shipping_status_check"
-    elif "order_validation" in policy_lower:
+    if "ownership" in policy_lower:
+        return "order_ownership_validation"
+    if "order_validation" in policy_lower:
         return "order_validation"
-    elif "input_validation" in policy_lower:
+    if "product_validation" in policy_lower:
+        return "product_validation"
+    if "input_validation" in policy_lower:
         return "input_validation"
-    elif "identity_validation" in policy_lower:
+    if "identity_validation" in policy_lower:
         return "identity_validation"
-    elif "return" in policy_lower:
+    if "return" in policy_lower:
         return "return_policy"
-    elif "inquiry" in policy_lower or "question" in policy_lower:
+    if "inquiry" in policy_lower or "question" in policy_lower:
         return "inquiry_policy"
-    elif "refund" in policy_lower:
+    if "refund" in policy_lower:
         return "refund_policy"
 
     return "standard_policy"
@@ -281,37 +403,41 @@ def generate_reasoning(
     customer_tier: str,
     order_status: Optional[str],
     decision: str,
-    product_name: Optional[str] = None
+    product_name: Optional[str] = None,
 ) -> str:
     """Generate human-readable reasoning for decision."""
 
-    if decision == "ask_clarification":
+    if decision in ("ask", "ask_clarification"):
         if not product_name:
-            return "Need clarification on which product and what issue occurred."
+            return "Need clarification on which order and issue occurred."
         return f"Need more details about the {product_name} issue to make a decision."
 
     if decision == "reply":
         if issue_type == "inquiry":
             return "Customer inquiry. Providing information from knowledge base."
+        if issue_type == "order_status":
+            return "Checking order status from customer records."
         if issue_type == "shipping_inquiry":
             return "Checking shipping status and tracking information."
+        if issue_type == "refund_status":
+            return "Checking verified refund status on the order."
         return "Responding to customer inquiry."
 
     if decision == "escalate":
         if customer_tier == "vip":
             return f"VIP customer with {issue_type} issue. Escalating for priority handling."
         if issue_type == "damaged":
-            return "Item arrived damaged. Escalating for immediate replacement or refund."
+            return "Item arrived damaged. Escalating for specialist replacement or refund review."
         if issue_type == "fraud":
-            return "Fraud detected. Escalating for investigation."
+            return "Fraud indicators detected. Escalating for investigation."
         if issue_type == "defective":
-            return f"Product defect reported. Escalating for warranty evaluation."
+            return "Product defect reported. Escalating for warranty evaluation."
         if issue_type == "wrong_item":
-            return "Wrong item received. Escalating for immediate exchange or refund."
+            return "Wrong item received. Escalating for specialist exchange or refund review."
         return "Escalating for manual review."
 
     if decision == "refund":
-        reason = f"Issuing refund for {issue_type} "
+        reason = f"Evaluating refund eligibility for {issue_type} "
         if product_name:
             reason += f"{product_name} "
         reason += f"({customer_tier} customer)"
@@ -319,7 +445,7 @@ def generate_reasoning(
 
     if decision == "exchange":
         product_text = f"{product_name} " if product_name else ""
-        return f"Authorizing exchange for {product_text}due to {issue_type}."
+        return f"Evaluating exchange eligibility for {product_text}due to {issue_type}."
 
     return "Processing request according to policy."
 

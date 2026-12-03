@@ -12,3 +12,5 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: "3.11"
+      - key: CARE_CORS_ORIGINS
+        value: "https://care-frontend-five.vercel.app,http://localhost:3000,http://127.0.0.1:3000"

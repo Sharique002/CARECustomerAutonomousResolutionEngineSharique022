@@ -1,6 +1,5 @@
 "use client";
 
-import { useState, useEffect } from "react";
 import type { CareResponse } from "@/lib/api";
 import DetailsPanel from "./DetailsPanel";
 
@@ -20,52 +19,59 @@ type DecisionConfig = {
 
 const DECISION_MAP: Record<string, DecisionConfig> = {
   refund: {
-    label: "Refund Approved",
+    label: "Refund Eligible (Simulated)",
     emoji: "✅",
     glow: "glow-success",
-    badgeClass: "bg-[var(--color-success-soft)] text-[var(--color-success)] border border-[var(--color-success)]/20",
+    badgeClass:
+      "bg-[var(--color-success-soft)] text-[var(--color-success)] border border-[var(--color-success)]/20",
     barColor: "bg-[var(--color-success)]",
   },
   cancel: {
-    label: "Order Cancelled",
+    label: "Cancellation Eligible (Simulated)",
     emoji: "🚫",
     glow: "glow-warning",
-    badgeClass: "bg-[var(--color-warning-soft)] text-[var(--color-warning)] border border-[var(--color-warning)]/20",
+    badgeClass:
+      "bg-[var(--color-warning-soft)] text-[var(--color-warning)] border border-[var(--color-warning)]/20",
     barColor: "bg-[var(--color-warning)]",
   },
   reject: {
     label: "Request Denied",
     emoji: "❌",
     glow: "glow-danger",
-    badgeClass: "bg-[var(--color-danger-soft)] text-[var(--color-danger)] border border-[var(--color-danger)]/20",
+    badgeClass:
+      "bg-[var(--color-danger-soft)] text-[var(--color-danger)] border border-[var(--color-danger)]/20",
     barColor: "bg-[var(--color-danger)]",
   },
   escalate: {
     label: "Escalated for Review",
     emoji: "🚨",
     glow: "glow-danger",
-    badgeClass: "bg-[var(--color-danger-soft)] text-[var(--color-danger)] border border-[var(--color-danger)]/20",
+    badgeClass:
+      "bg-[var(--color-danger-soft)] text-[var(--color-danger)] border border-[var(--color-danger)]/20",
     barColor: "bg-[var(--color-danger)]",
   },
   reply: {
     label: "Information Provided",
     emoji: "💬",
     glow: "glow-accent",
-    badgeClass: "bg-[var(--color-accent-soft)] text-[var(--color-accent)] border border-[var(--color-accent)]/20",
+    badgeClass:
+      "bg-[var(--color-accent-soft)] text-[var(--color-accent)] border border-[var(--color-accent)]/20",
     barColor: "bg-[var(--color-accent)]",
   },
   ask: {
     label: "More Info Needed",
     emoji: "❓",
     glow: "glow-warning",
-    badgeClass: "bg-[var(--color-warning-soft)] text-[var(--color-warning)] border border-[var(--color-warning)]/20",
+    badgeClass:
+      "bg-[var(--color-warning-soft)] text-[var(--color-warning)] border border-[var(--color-warning)]/20",
     barColor: "bg-[var(--color-warning)]",
   },
   ask_clarification: {
     label: "Clarification Needed",
     emoji: "❓",
     glow: "glow-warning",
-    badgeClass: "bg-[var(--color-warning-soft)] text-[var(--color-warning)] border border-[var(--color-warning)]/20",
+    badgeClass:
+      "bg-[var(--color-warning-soft)] text-[var(--color-warning)] border border-[var(--color-warning)]/20",
     barColor: "bg-[var(--color-warning)]",
   },
 };
@@ -74,26 +80,43 @@ const DEFAULT_CONFIG: DecisionConfig = {
   label: "Decision Made",
   emoji: "📋",
   glow: "glow-accent",
-  badgeClass: "bg-[var(--color-accent-soft)] text-[var(--color-accent)] border border-[var(--color-accent)]/20",
+  badgeClass:
+    "bg-[var(--color-accent-soft)] text-[var(--color-accent)] border border-[var(--color-accent)]/20",
   barColor: "bg-[var(--color-accent)]",
 };
 
-// ─── Confidence Label (TASK 3) ────────────────────
+// ─── Confidence & Action Status Helpers ──────────
 
-function getConfidenceLabel(confidence: number): { text: string; color: string } {
-  if (confidence >= 0.85) return { text: "High Confidence", color: "text-[var(--color-success)]" };
-  if (confidence >= 0.65) return { text: "Medium Confidence", color: "text-[var(--color-warning)]" };
+function getConfidenceLabel(
+  confidence: number
+): { text: string; color: string } {
+  if (confidence >= 0.85)
+    return { text: "High Confidence", color: "text-[var(--color-success)]" };
+  if (confidence >= 0.65)
+    return { text: "Medium Confidence", color: "text-[var(--color-warning)]" };
   return { text: "Low Confidence", color: "text-[var(--color-danger)]" };
 }
 
-// ─── Performance Timestamp (TASK 4) ───────────────
+function getActionStatusNote(data: CareResponse): string | null {
+  const actionStatus = (data.action_status || "").toLowerCase();
+  const resultState = (data.result_state || "").toLowerCase();
 
-function useSimulatedLatency(): number {
-  const [ms, setMs] = useState(0);
-  useEffect(() => {
-    setMs(Math.floor(Math.random() * 71) + 50);
-  }, []);
-  return ms;
+  if (actionStatus === "simulated" || resultState === "simulated") {
+    return "Policy action is simulated locally — no external payment or order-management API was modified.";
+  }
+  if (actionStatus === "recommended" || resultState === "recommended") {
+    return "Recommended for specialist review — no external support ticket has been assigned.";
+  }
+  if (actionStatus === "drafted") {
+    return "Customer response drafted from verified records.";
+  }
+  if (actionStatus === "pending" || resultState === "needs_info") {
+    return "Awaiting additional customer details before proceeding.";
+  }
+  if (actionStatus === "failed" || resultState === "failed") {
+    return "Action evaluation did not complete.";
+  }
+  return null;
 }
 
 // ─── Fraud Alert Component ────────────────────────
@@ -165,7 +188,9 @@ function FraudAlert({ data }: { data: CareResponse }) {
       {/* Fraud Score */}
       {fraud.fraud_score !== undefined && (
         <div className="flex items-center gap-3 pt-3 border-t border-white/[0.06]">
-          <span className="text-xs text-[var(--color-text-muted)]">Risk Score</span>
+          <span className="text-xs text-[var(--color-text-muted)]">
+            Risk Score
+          </span>
           <div className="flex-1 confidence-bar">
             <div
               className="confidence-bar-fill bg-[var(--color-danger)]"
@@ -179,7 +204,7 @@ function FraudAlert({ data }: { data: CareResponse }) {
       )}
 
       <p className="text-sm text-[var(--color-text-secondary)] mt-4 italic">
-        Escalating this for manual review.
+        Recommended for manual review.
       </p>
     </div>
   );
@@ -193,19 +218,30 @@ export default function DecisionView({ data }: DecisionViewProps) {
   const confidence = data.confidence ?? 0;
   const confidenceLabel = getConfidenceLabel(confidence);
   const confidencePercent = Math.round(confidence * 100);
-  const latencyMs = useSimulatedLatency();
+  const actionNote = getActionStatusNote(data);
+  const latencyMs =
+    typeof data.processing_time_ms === "number" &&
+    Number.isFinite(data.processing_time_ms) &&
+    data.processing_time_ms > 0
+      ? Math.round(data.processing_time_ms)
+      : null;
 
   return (
     <div className="fade-in-up w-full max-w-2xl mx-auto space-y-5">
+      {/* Explicit Demo Banner (only for opt-in dev demo previews) */}
+      {data.is_mock && (
+        <div
+          id="care-demo-banner"
+          className="px-4 py-3 rounded-xl bg-[var(--color-warning-soft)] border border-[var(--color-warning)]/30 text-xs font-medium text-[var(--color-warning)] text-center"
+        >
+          DEMO — SIMULATED RESPONSE (local development fixture; live CARE backend was not called)
+        </div>
+      )}
+
       {/* ── Response Header ─────────────────────────── */}
       <div className="flex items-center gap-3 px-1">
         <div className="w-8 h-8 rounded-full bg-[var(--color-accent-soft)] flex items-center justify-center">
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 14 14"
-            fill="none"
-          >
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
             <path
               d="M7 1v12M1 7h12"
               stroke="var(--color-accent)"
@@ -223,14 +259,22 @@ export default function DecisionView({ data }: DecisionViewProps) {
       <div className={`glass-card ${config.glow} p-6 md:p-8 scale-in-glow`}>
         {/* Decision Badge */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
             <span className="text-2xl">{config.emoji}</span>
             <span className={`decision-badge ${config.badgeClass}`}>
               {config.label}
             </span>
+            {data.order_context?.order_id && (
+              <span className="px-2.5 py-1 rounded-full text-xs bg-white/[0.04] border border-white/[0.08] text-[var(--color-text-secondary)]">
+                {data.order_context.order_id}
+                {data.order_context.status
+                  ? ` · ${data.order_context.status}`
+                  : ""}
+              </span>
+            )}
           </div>
 
-          {/* Confidence (TASK 3 + 4) */}
+          {/* Confidence */}
           <div className="flex flex-col items-end gap-1">
             <div className="flex items-center gap-2">
               <span className={`text-lg font-bold ${confidenceLabel.color}`}>
@@ -239,15 +283,13 @@ export default function DecisionView({ data }: DecisionViewProps) {
               <span className="text-[10px] text-[var(--color-text-muted)]">
                 •
               </span>
-              <span
-                className={`text-xs font-medium ${confidenceLabel.color}`}
-              >
+              <span className={`text-xs font-medium ${confidenceLabel.color}`}>
                 {confidenceLabel.text}
               </span>
             </div>
-            {latencyMs > 0 && (
+            {latencyMs !== null && (
               <span className="text-[10px] text-[var(--color-text-muted)]">
-                Decision made in {latencyMs}ms
+                Processed in {latencyMs}ms
               </span>
             )}
           </div>
@@ -263,10 +305,17 @@ export default function DecisionView({ data }: DecisionViewProps) {
 
         {/* Reason */}
         {data.reason && (
-          <div className="mb-6">
+          <div className="mb-5">
             <p className="text-base text-[var(--color-text-primary)] leading-relaxed">
               {data.reason}
             </p>
+          </div>
+        )}
+
+        {/* Truthful Action Status Disclosure */}
+        {actionNote && (
+          <div className="mb-5 px-3.5 py-2.5 rounded-xl bg-white/[0.03] border border-white/[0.06] text-xs text-[var(--color-text-muted)]">
+            {actionNote}
           </div>
         )}
 
@@ -281,9 +330,7 @@ export default function DecisionView({ data }: DecisionViewProps) {
 
         {/* Inference Notice */}
         {data.inferred && (
-          <div
-            className="flex items-start gap-2.5 mb-6 px-4 py-3 rounded-xl bg-[var(--color-info-soft)] border border-[var(--color-info)]/15"
-          >
+          <div className="flex items-start gap-2.5 mb-6 px-4 py-3 rounded-xl bg-[var(--color-info-soft)] border border-[var(--color-info)]/15">
             <span className="text-sm mt-0.5">💡</span>
             <p className="text-sm text-[var(--color-info)] leading-relaxed">
               We used your recent purchase to understand your request.
@@ -295,7 +342,7 @@ export default function DecisionView({ data }: DecisionViewProps) {
         <DetailsPanel data={data} />
       </div>
 
-      {/* ── Fraud Alert (rendered outside the main card for drama) ── */}
+      {/* ── Fraud Alert (rendered outside the main card for clarity) ── */}
       <FraudAlert data={data} />
 
       {/* ── Escalation Notice ───────────────────────── */}
@@ -308,10 +355,10 @@ export default function DecisionView({ data }: DecisionViewProps) {
             <span className="text-lg">👤</span>
             <div>
               <p className="text-sm font-medium text-[var(--color-warning)]">
-                This has been escalated to a human agent
+                Recommended for human specialist review
               </p>
               <p className="text-xs text-[var(--color-text-muted)] mt-1">
-                A specialist will review your case and get back to you shortly.
+                No external ticketing queue was modified in this local evaluation.
               </p>
             </div>
           </div>

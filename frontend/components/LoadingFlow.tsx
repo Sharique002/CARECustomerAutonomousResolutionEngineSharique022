@@ -6,63 +6,66 @@ const LOADING_STEPS = [
   {
     label: "Reading through your message…",
     icon: "🧠",
-    duration: 1200,
+    duration: 450,
   },
   {
     label: "Pulling up your order history…",
     icon: "📋",
-    duration: 1400,
+    duration: 500,
   },
   {
     label: "Cross-referencing our policies…",
     icon: "📜",
-    duration: 1100,
+    duration: 500,
   },
   {
     label: "Deciding the best outcome for you…",
     icon: "⚡",
-    duration: 1000,
+    duration: 450,
   },
 ];
 
 interface LoadingFlowProps {
-  isVisible: boolean;
+  isVisible?: boolean;
 }
 
-export default function LoadingFlow({ isVisible }: LoadingFlowProps) {
+export default function LoadingFlow({ isVisible = true }: LoadingFlowProps) {
   const [currentStep, setCurrentStep] = useState(0);
   const [completedSteps, setCompletedSteps] = useState<number[]>([]);
 
   useEffect(() => {
-    if (!isVisible) {
-      setCurrentStep(0);
-      setCompletedSteps([]);
-      return;
+    if (!isVisible) return;
+
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    let elapsed = 0;
+
+    for (let i = 0; i < LOADING_STEPS.length - 1; i++) {
+      elapsed += LOADING_STEPS[i].duration;
+      const completedIdx = i;
+      const nextIdx = i + 1;
+      const timer = setTimeout(() => {
+        setCompletedSteps((prev) =>
+          prev.includes(completedIdx) ? prev : [...prev, completedIdx]
+        );
+        setCurrentStep(nextIdx);
+      }, elapsed);
+      timers.push(timer);
     }
 
-    let stepIndex = 0;
-
-    const advanceStep = () => {
-      if (stepIndex < LOADING_STEPS.length - 1) {
-        setCompletedSteps((prev) => [...prev, stepIndex]);
-        stepIndex++;
-        setCurrentStep(stepIndex);
-
-        setTimeout(advanceStep, LOADING_STEPS[stepIndex].duration);
-      }
-    };
-
-    const timeout = setTimeout(advanceStep, LOADING_STEPS[0].duration);
-
     return () => {
-      clearTimeout(timeout);
+      timers.forEach((timer) => clearTimeout(timer));
     };
   }, [isVisible]);
 
   if (!isVisible) return null;
 
   return (
-    <div className="fade-in-up w-full max-w-2xl mx-auto">
+    <div
+      className="fade-in-up w-full max-w-2xl mx-auto"
+      role="status"
+      aria-live="polite"
+      aria-label="Evaluating support request"
+    >
       <div className="glass-card p-6 md:p-8">
         {/* Header */}
         <div className="flex items-center gap-3 mb-6">
@@ -72,7 +75,7 @@ export default function LoadingFlow({ isVisible }: LoadingFlowProps) {
             <span className="typing-dot" />
           </div>
           <span className="text-sm text-[var(--color-text-secondary)]">
-            CARE is thinking…
+            CARE is evaluating your request…
           </span>
         </div>
 
@@ -94,7 +97,7 @@ export default function LoadingFlow({ isVisible }: LoadingFlowProps) {
                   ${isPending ? "opacity-25" : ""}
                 `}
                 style={{
-                  animationDelay: `${index * 150}ms`,
+                  animationDelay: `${index * 100}ms`,
                 }}
               >
                 {/* Icon / Checkmark */}

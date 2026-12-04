@@ -95,7 +95,10 @@ class ConfidenceCalculator:
         if parsed_input.get("product_hint"):
             score += 0.25
 
-        return score
+        if parsed_input.get("order_id_hint") and order and not parsed_input.get("product_hint"):
+            score += 0.25
+
+        return min(score, 1.0)
 
     @staticmethod
     def _calculate_policy_clarity(
@@ -108,10 +111,10 @@ class ConfidenceCalculator:
 
         issue_type = parsed_input.get("issue_type", "inquiry")
 
-        if issue_type not in ["inquiry", "ask_clarification"]:
+        if issue_type not in ["inquiry", "ask_clarification"] and not parsed_input.get("is_ambiguous"):
             score += 0.1
 
-        if order and order.get("status") == "delivered":
+        if order and order.get("status") in ("delivered", "processing", "shipped", "in_transit"):
             score += 0.05
 
         if product and product.get("returnable"):
@@ -131,6 +134,11 @@ class ConfidenceCalculator:
         issue_type = (parsed_input.get("issue_type") or "").lower()
         notes = (customer.get("notes") or "") if isinstance(customer, dict) else ""
         if "fraud" in issue_type or "chargeback" in str(notes).lower():
+            penalty -= 0.05
+
+        if parsed_input.get("is_conflicting"):
+            penalty -= 0.15
+        elif parsed_input.get("is_ambiguous"):
             penalty -= 0.05
 
         intent = parsed_input.get("intent", "")

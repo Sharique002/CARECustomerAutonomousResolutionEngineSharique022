@@ -5,98 +5,204 @@
 # =========================================================
 
 import re
-from typing import Any, Dict, Optional
-from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
 
 
 class InputParser:
-    """Parse natural language user input into structured data."""
+    """Parse natural language user input into structured intents, entities, and evidence-based confidence."""
 
-    ISSUE_TYPE_KEYWORDS = {
-        "damaged": [
-            "damaged on arrival", "arrived damaged", "damaged", "cracked",
-            "shattered", "dent", "bent", "crushed", "water damage", "broken on arrival"
-        ],
-        "defective": [
-            "stopped working", "doesn't work", "doesnt work", "not working", "broken",
-            "defect", "malfunctioning", "malfunction", "failed", "failure",
-            "doesn't heat", "not heating", "fault", "not functioning", "isnt working", "isn't working"
-        ],
-        "wrong_item": [
-            "wrong size", "wrong color", "wrong colour", "sent wrong",
-            "received wrong", "wrong item", "not what i ordered", "different item", "size mismatch",
-            "color mismatch", "colour mismatch", "wrong variant", "incorrect item"
-        ],
-        "change_of_mind": [
-            "return it", "send it back", "don't like", "don't want",
-            "changed my mind", "no longer need", "not satisfied", "not happy", "regret"
-        ],
-        "cancellation": [
-            "cancel my order", "cancel order", "cancellation", "don't ship",
-            "before it ships", "cancel before shipping", "want to cancel"
-        ],
-        "refund_status": [
-            "refund status", "where is my refund", "refund pending",
-            "refund complete", "where's my money", "refund went through"
-        ],
-        "shipping_inquiry": [
-            "where is my order", "where is my shipment", "tracking number", "shipping status",
-            "delivery status", "when will arrive", "how long to deliver",
-            "shipping issue", "delivery issue", "haven't received", "shipment", "package"
-        ],
-        "inquiry": [
-            "question", "how do i", "what is your", "can i", "do you",
-            "return policy", "warranty", "information", "help"
-        ]
-    }
+    _CONTRACTION_REPLACEMENTS: Tuple[Tuple[re.Pattern[str], str], ...] = (
+        (re.compile(r"\bwhere's\b", re.IGNORECASE), "where is"),
+        (re.compile(r"\bwhat's\b", re.IGNORECASE), "what is"),
+        (re.compile(r"\bit's\b", re.IGNORECASE), "it is"),
+        (re.compile(r"\bi've\b", re.IGNORECASE), "i have"),
+        (re.compile(r"\bi'd\b", re.IGNORECASE), "i would"),
+        (re.compile(r"\bthere's\b", re.IGNORECASE), "there is"),
+        (re.compile(r"\bisn'?t\b", re.IGNORECASE), "is not"),
+        (re.compile(r"\bdoesn'?t\b", re.IGNORECASE), "does not"),
+        (re.compile(r"\bdidn'?t\b", re.IGNORECASE), "did not"),
+        (re.compile(r"\bhaven'?t\b", re.IGNORECASE), "have not"),
+        (re.compile(r"\bdon'?t\b", re.IGNORECASE), "do not"),
+        (re.compile(r"\bcan'?t\b", re.IGNORECASE), "can not"),
+        (re.compile(r"\bwon'?t\b", re.IGNORECASE), "will not"),
+        (re.compile(r"\bcancelled\b", re.IGNORECASE), "canceled"),
+        (re.compile(r"\bcolour\b", re.IGNORECASE), "color"),
+    )
 
-    INTENT_KEYWORDS = {
-        "refund_request": [
-            "refund", "money back", "refund request", "full refund"
-        ],
-        "complaint": [
-            "complaint", "angry", "upset", "frustrated", "unacceptable",
-            "terrible", "poor quality", "disappointed", "not acceptable"
-        ],
-        "question": [
-            "question", "how", "what", "when", "explain", "tell me"
-        ]
-    }
+    _GREETING_RE = re.compile(
+        r"^(?:hi+|hello+|hey+|good\s+(?:morning|afternoon|evening)|greetings|yo|sup)[!?. ]*$"
+    )
+
+    _CONFLICT_PATTERNS: Tuple[re.Pattern[str], ...] = (
+        re.compile(r"\bshould\s+i\s+cancel\s+or\b"),
+        re.compile(r"\bcancel\s+or\s+(?:keep|return|refund)\b"),
+        re.compile(r"\b(?:keep|hold)\s+it\s+or\b"),
+        re.compile(r"\beither\s+cancel\b"),
+        re.compile(r"\bnot\s+sure\s+whether\s+to\b"),
+        re.compile(r"\bcan\s+not\s+decide\b|\bcannot\s+decide\b"),
+        re.compile(r"\bcancel\b.*\bbut\b.*\bdo\s+not\s+cancel\b"),
+        re.compile(r"\bdo\s+not\s+cancel\s+(?:it\s+)?yet\b"),
+        re.compile(r"\bhold\s+off\s+on\s+canceling\b|\bhold\s+off\s+on\s+cancel\b"),
+    )
+
+    _CATEGORY_PATTERNS: Tuple[Tuple[str, Tuple[re.Pattern[str], ...]], ...] = (
+        (
+            "damaged",
+            (
+                re.compile(r"\bdamaged\s+on\s+arrival\b"),
+                re.compile(r"\barrived\s+damaged\b|\bcame\s+damaged\b"),
+                re.compile(r"\bbroken\s+on\s+arrival\b|\bcame\s+broken\b"),
+                re.compile(r"\bwater\s+damage\b"),
+                re.compile(r"\b(?:damaged|cracked|shattered|dented|crushed)\b"),
+            ),
+        ),
+        (
+            "wrong_item",
+            (
+                re.compile(r"\bwrong\s+(?:size|color|item|product|variant)\b"),
+                re.compile(r"\bsent\s+(?:the\s+)?wrong\b"),
+                re.compile(r"\breceived\s+(?:the\s+)?wrong\b"),
+                re.compile(r"\bnot\s+what\s+i\s+ordered\b"),
+                re.compile(r"\bdifferent\s+(?:item|product)\b"),
+                re.compile(r"\b(?:size|color)\s+mismatch\b"),
+                re.compile(r"\bincorrect\s+(?:item|product)\b"),
+            ),
+        ),
+        (
+            "cancellation",
+            (
+                re.compile(r"\bcancel\s+(?:my\s+|the\s+|an\s+|this\s+)?order\b"),
+                re.compile(r"\bcancel\s+ord-\d+\b"),
+                re.compile(r"\bcancellation\b"),
+                re.compile(r"\bdo\s+not\s+ship\b"),
+                re.compile(r"\bbefore\s+it\s+ships\b|\bcancel\s+before\s+shipping\b"),
+                re.compile(r"\b(?:want|would\s+like|need)\s+to\s+cancel\b|\bplease\s+cancel\b"),
+            ),
+        ),
+        (
+            "refund_status",
+            (
+                re.compile(r"\brefund\s+status\b|\bstatus\s+of\s+(?:my\s+|the\s+)?refund\b"),
+                re.compile(r"\bwhere\s+is\s+(?:my\s+)?refund\b|\bwhere\s+is\s+my\s+money\b"),
+                re.compile(r"\brefund\s+(?:pending|complete|completed|processed|issued|went\s+through)\b"),
+                re.compile(r"\bcheck\s+(?:my\s+|the\s+)?refund\b"),
+                re.compile(r"\b(?:has|did)\s+(?:my\s+)?refund\b"),
+            ),
+        ),
+        (
+            "shipping_inquiry",
+            (
+                re.compile(r"\bwhere\s+is\s+(?:my\s+|the\s+)?(?:order|purchase|shipment|package|parcel)\b"),
+                re.compile(r"\b(?:tracking\s+number|shipping\s+status|delivery\s+status|shipping\s+update)\b"),
+                re.compile(r"\b(?:when\s+will\s+(?:it|my\s+order|my\s+package)\s+arrive|how\s+long\s+to\s+deliver)\b"),
+                re.compile(r"\b(?:shipping|delivery)\s+(?:issue|problem|delay)\b"),
+                re.compile(r"\bhave\s+not\s+received\b|\bnever\s+received\b|\bnot\s+arrived\b"),
+                re.compile(r"\b(?:shipment|package|in\s+transit)\b"),
+            ),
+        ),
+        (
+            "order_status",
+            (
+                re.compile(r"\border\s+status\b"),
+                re.compile(r"\b(?:current\s+)?status\s+of\s+(?:my\s+|the\s+)?(?:order|purchase|ord-\d+)\b"),
+                re.compile(r"\b(?:check|track)\s+(?:my\s+|the\s+)?(?:order|purchase)\b"),
+                re.compile(r"\b(?:check|track|status|lookup|look\s+up|find|inspect)\s+(?:order\s+)?ord-\d+\b"),
+                re.compile(r"\bupdate\s+on\s+(?:my\s+|the\s+)?(?:order|purchase|ord-\d+)\b"),
+                re.compile(r"\bwhat\s+happened\s+to\s+(?:my\s+|the\s+)?(?:order|purchase)\b"),
+                re.compile(r"\bhas\s+(?:my\s+order|the\s+order|it|ord-\d+)\s+(?:been\s+)?(?:shipped|delivered)\b"),
+                re.compile(r"\bis\s+(?:my\s+order|the\s+order|it|ord-\d+)\s+(?:still\s+)?(?:processing|shipped|in\s+transit|delivered)\b"),
+                re.compile(r"\bord-\d+\s+status\b"),
+            ),
+        ),
+        (
+            "defective",
+            (
+                re.compile(r"\bstopped\s+working\b|\bdoes\s+not\s+work\b|\bnot\s+working\b"),
+                re.compile(r"\b(?:broken|defect|defective|malfunction|malfunctioning|fault|faulty)\b"),
+                re.compile(r"\bdoes\s+not\s+heat\b|\bnot\s+heating\b|\bnot\s+functioning\b"),
+                re.compile(r"\b(?:product|device|item|hardware)\s+(?:failed|failure|issue|problem)\b"),
+            ),
+        ),
+        (
+            "change_of_mind",
+            (
+                re.compile(r"\bchanged\s+my\s+mind\b|\bchange\s+of\s+mind\b"),
+                re.compile(r"\bno\s+longer\s+(?:need|want)\b"),
+                re.compile(r"\bdo\s+not\s+(?:like|want)\b"),
+                re.compile(r"\breturn\s+(?:it|my\s+order|order|this)\b|\bsend\s+it\s+back\b"),
+                re.compile(r"\b(?:not\s+satisfied|not\s+happy|regret)\b"),
+                re.compile(r"\blike\s+to\s+return\b|\bwant\s+to\s+return\b"),
+            ),
+        ),
+    )
+
+    _POLICY_INQUIRY_RE = re.compile(
+        r"\b(?:return\s+policy|warranty(?:\s+policy)?|exchange\s+policy|policy\s+details|what\s+is\s+your\s+.*policy|do\s+you\s+offer\s+exchanges|how\s+do\s+returns\s+work)\b"
+    )
+
+    _VAGUE_HELP_RE = re.compile(
+        r"^(?:(?:hey|hi|hello)[,\s]+)*(?:i\s+)?(?:(?:just|really)\s+)?(?:can\s+you\s+|need\s+)?help(?:\s+me)?(?:\s+with\s+(?:my\s+|the\s+)?(?:order|thing(?:\s+i\s+got)?|item|purchase))?[?.! ]*$"
+    )
 
     PRODUCT_KEYWORDS = {
-        "headphones": ["headphones", "earbuds", "earphones", "audio"],
-        "shoes": ["shoes", "running shoes", "sneakers", "footwear"],
-        "coffee": ["coffee", "coffee maker", "brew", "brewmaster"],
-        "watch": ["watch", "smart watch", "smartwatch", "pulsex"],
-        "laptop": ["laptop", "stand", "laptop stand"],
-        "lamp": ["lamp", "desk lamp"],
-        "speakers": ["speakers", "bluetooth speaker"],
-        "mouse": ["mouse", "wireless mouse"],
-        "case": ["phone case"],
+        "headphones": ("headphones", "earbuds", "earphones"),
+        "shoes": ("running shoes", "shoes", "sneakers", "footwear"),
+        "coffee": ("coffee maker", "brewmaster", "coffee"),
+        "watch": ("smart watch", "smartwatch", "pulsex", "watch"),
+        "laptop": ("laptop stand", "laptop", "stand"),
+        "lamp": ("desk lamp", "lamp"),
+        "speakers": ("bluetooth speaker", "bluetooth speakers", "speaker", "speakers"),
+        "mouse": ("wireless mouse", "mouse"),
+        "case": ("phone case",),
     }
 
-    @staticmethod
-    def parse_user_input(text: str) -> Dict[str, Any]:
-        safe_text = text if isinstance(text, str) else ""
-        text_lower = safe_text.lower().strip()
+    @classmethod
+    def _normalize_text(cls, raw_text: str) -> str:
+        collapsed = re.sub(r"\s+", " ", raw_text.strip().lower())
+        for pattern, replacement in cls._CONTRACTION_REPLACEMENTS:
+            collapsed = pattern.sub(replacement, collapsed)
+        return re.sub(r"\s+", " ", collapsed).strip()
 
-        if not text_lower:
+    @classmethod
+    def parse_user_input(cls, text: str) -> Dict[str, Any]:
+        safe_text = text if isinstance(text, str) else ""
+        normalized = cls._normalize_text(safe_text)
+
+        if not normalized:
             return {
-                "issue_type": "inquiry",
-                "intent": "inquiry",
+                "issue_type": "ask_clarification",
+                "intent": "clarification",
                 "product_hint": None,
                 "order_id_hint": None,
                 "urgency": "normal",
+                "is_conflicting": False,
+                "is_ambiguous": True,
                 "raw_text": safe_text,
-                "confidence": 0.0
+                "confidence": 0.0,
             }
 
-        intent = InputParser._detect_intent(text_lower)
-        issue_type = InputParser._detect_issue_type(text_lower, intent)
-        product_hint = InputParser._detect_product_hint(text_lower)
-        order_id_hint = InputParser._detect_order_id_hint(safe_text)
-        urgency = InputParser._detect_urgency(text_lower)
-        confidence = InputParser._calculate_confidence(text_lower, issue_type, intent, product_hint)
+        order_id_hint = cls._detect_order_id_hint(safe_text)
+        product_hint = cls._detect_product_hint(normalized)
+        urgency = cls._detect_urgency(normalized)
+        intent = cls._detect_intent(normalized)
+
+        issue_type, flags = cls._detect_issue_type(normalized, intent, order_id_hint)
+        if issue_type == "order_status":
+            intent = "order_status_inquiry"
+        elif issue_type == "refund_status":
+            intent = "refund_status_inquiry"
+        elif issue_type == "ask_clarification":
+            intent = "clarification"
+
+        confidence = cls._calculate_confidence(
+            normalized=normalized,
+            issue_type=issue_type,
+            intent=intent,
+            product_hint=product_hint,
+            order_id_hint=order_id_hint,
+            is_conflicting=flags["is_conflicting"],
+            is_ambiguous=flags["is_ambiguous"],
+        )
 
         return {
             "issue_type": issue_type,
@@ -104,78 +210,69 @@ class InputParser:
             "product_hint": product_hint,
             "order_id_hint": order_id_hint,
             "urgency": urgency,
+            "is_conflicting": flags["is_conflicting"],
+            "is_ambiguous": flags["is_ambiguous"],
             "raw_text": safe_text,
-            "confidence": confidence
+            "confidence": confidence,
         }
 
-    @staticmethod
-    def _detect_issue_type(text_lower: str, intent: str = "inquiry") -> str:
-        # Pure greetings should always request clarification rather than policy actions
-        if re.fullmatch(
-            r"(?:hi+|hello+|hey+|good\s+(?:morning|afternoon|evening)|greetings|yo|sup)[!?. ]*",
-            text_lower,
-        ):
-            return "ask_clarification"
+    @classmethod
+    def _detect_issue_type(
+        cls,
+        normalized: str,
+        intent: str = "inquiry",
+        order_id_hint: Optional[str] = None,
+    ) -> Tuple[str, Dict[str, bool]]:
+        # Pure greetings should request clarification rather than policy actions
+        if cls._GREETING_RE.fullmatch(normalized):
+            return "ask_clarification", {"is_conflicting": False, "is_ambiguous": True}
 
-        # Detect explicit conflicting/contradictory actionable intents (without overriding normal TKT-012 style cancellations)
-        conflict_markers = (
-            "should i cancel or",
-            "cancel or keep",
-            "cancel or return",
-            "cancel or refund",
-            "keep it or",
-            "either cancel",
-            "don't cancel",
-            "do not cancel",
-            "not sure whether to",
-            "cannot decide",
-            "can't decide",
-        )
-        if any(marker in text_lower for marker in conflict_markers):
-            return "ask_clarification"
+        # Explicit contradictory/conflicting phrases must ask for clarification
+        if any(pat.search(normalized) for pat in cls._CONFLICT_PATTERNS):
+            return "ask_clarification", {"is_conflicting": True, "is_ambiguous": True}
 
-        # Check specific issue categories first; check shipping/refund_status/cancellation
-        # before generic defect words so 'shipping issue' isn't misclassified as 'defective'.
-        matched_categories = []
-        ordered_types = [
-            "damaged",
-            "wrong_item",
-            "cancellation",
-            "refund_status",
-            "shipping_inquiry",
-            "defective",
-            "change_of_mind",
-        ]
-        for issue_type in ordered_types:
-            keywords = InputParser.ISSUE_TYPE_KEYWORDS.get(issue_type, [])
-            for keyword in keywords:
-                if keyword in text_lower:
-                    matched_categories.append(issue_type)
-                    break
+        # Vague help request without a concrete question or actionable intent
+        if cls._VAGUE_HELP_RE.fullmatch(normalized) and not order_id_hint:
+            return "ask_clarification", {"is_conflicting": False, "is_ambiguous": True}
 
+        # Policy FAQ questions (before return/warranty words falsely trigger product actions)
+        if cls._POLICY_INQUIRY_RE.search(normalized):
+            return "inquiry", {"is_conflicting": False, "is_ambiguous": False}
+
+        matched_categories: List[str] = []
+        for category, patterns in cls._CATEGORY_PATTERNS:
+            if category == "damaged" and re.search(r"\b(?:no|not|without)\s+damag", normalized):
+                continue
+            if any(pat.search(normalized) for pat in patterns):
+                matched_categories.append(category)
+
+        # Conflicting actionable combinations must ask for clarification
         if "cancellation" in matched_categories and (
-            "refund_status" in matched_categories or "shipping_inquiry" in matched_categories
+            "refund_status" in matched_categories
+            or "shipping_inquiry" in matched_categories
+            or "order_status" in matched_categories
         ):
-            return "ask_clarification"
+            return "ask_clarification", {"is_conflicting": True, "is_ambiguous": True}
 
         if "damaged" in matched_categories and "change_of_mind" in matched_categories:
-            return "ask_clarification"
+            return "ask_clarification", {"is_conflicting": True, "is_ambiguous": True}
 
         if matched_categories:
-            return matched_categories[0]
-
-        if any(word in text_lower for word in ("issue", "problem")) and not any(
-            q in text_lower for q in ("policy", "how do", "what is", "question", "shipping", "delivery")
-        ):
-            return "defective"
+            # Explicit 'refund_status' takes precedence over generic 'order_status' if both matched
+            if "refund_status" in matched_categories and "damaged" not in matched_categories and "wrong_item" not in matched_categories:
+                return "refund_status", {"is_conflicting": False, "is_ambiguous": False}
+            return matched_categories[0], {"is_conflicting": False, "is_ambiguous": False}
 
         # Explicit refund request without defect/damage/policy-question phrasing
-        if intent == "refund_request" and not any(
-            q in text_lower for q in ("policy", "how do", "what is")
-        ):
-            return "refund"
+        if intent == "refund_request":
+            return "refund", {"is_conflicting": False, "is_ambiguous": False}
 
-        return "inquiry"
+        # Generic policy/question wording without actionable defect/order keywords
+        if intent == "question" and re.search(r"\b(?:policy|warranty|exchange|return\s+window|how\s+long|what\s+is\s+your)\b", normalized):
+            return "inquiry", {"is_conflicting": False, "is_ambiguous": False}
+
+        # Unclear / conversational statements without explicit actionable intent default to low-confidence inquiry
+        return "inquiry", {"is_conflicting": False, "is_ambiguous": True}
 
     @staticmethod
     def _detect_order_id_hint(text: str) -> Optional[str]:
@@ -183,57 +280,79 @@ class InputParser:
         return match.group(1).upper() if match else None
 
     @staticmethod
-    def _detect_intent(text_lower: str) -> str:
-        for intent, keywords in InputParser.INTENT_KEYWORDS.items():
-            for keyword in keywords:
-                if keyword in text_lower:
-                    return intent
+    def _detect_intent(normalized: str) -> str:
+        if re.search(r"\b(?:refund|money back|full refund)\b", normalized):
+            return "refund_request"
+        if re.search(r"\b(?:complaint|angry|upset|frustrated|unacceptable|terrible|poor quality|disappointed|not acceptable)\b", normalized):
+            return "complaint"
+        if re.search(r"\b(?:question|how|what|when|where|explain|tell me|check|has|is)\b", normalized) or "?" in normalized:
+            return "question"
         return "inquiry"
 
-    @staticmethod
-    def _detect_product_hint(text_lower: str) -> Optional[str]:
-        for product, keywords in InputParser.PRODUCT_KEYWORDS.items():
+    @classmethod
+    def _detect_product_hint(cls, normalized: str) -> Optional[str]:
+        for product, keywords in cls.PRODUCT_KEYWORDS.items():
             for keyword in keywords:
-                if keyword in text_lower:
+                if re.search(rf"\b{re.escape(keyword)}\b", normalized):
                     return product
         return None
 
     @staticmethod
-    def _detect_urgency(text_lower: str) -> str:
-        urgent_keywords = [
-            "urgent", "immediately", "asap", "right now", "today",
-            "lawyer", "dispute", "chargeback", "threat", "critical"
-        ]
-        for keyword in urgent_keywords:
-            if keyword in text_lower:
-                return "high"
+    def _detect_urgency(normalized: str) -> str:
+        if re.search(
+            r"\b(?:urgent|immediately|asap|right now|today|lawyer|dispute|chargeback|threat|critical)\b",
+            normalized,
+        ):
+            return "high"
         return "normal"
 
     @staticmethod
-    def _calculate_confidence(text_lower: str, issue_type: str, intent: str, product_hint: Optional[str]) -> float:
-        confidence = 0.5
+    def _calculate_confidence(
+        normalized: str,
+        issue_type: str,
+        intent: str,
+        product_hint: Optional[str],
+        order_id_hint: Optional[str] = None,
+        is_conflicting: bool = False,
+        is_ambiguous: bool = False,
+    ) -> float:
+        """
+        Compute evidence-based parser confidence from signal clarity and entity evidence
+        (not arbitrary character length).
+        """
+        confidence = 0.45
 
-        if len(text_lower) > 20:
-            confidence += 0.1
-        if len(text_lower) > 50:
-            confidence += 0.1
-        if len(text_lower) > 100:
-            confidence += 0.05
-
-        if product_hint:
-            confidence += 0.2
-
-        if issue_type != "inquiry":
+        clear_actionable_types = {
+            "damaged",
+            "wrong_item",
+            "cancellation",
+            "refund_status",
+            "order_status",
+            "shipping_inquiry",
+            "defective",
+            "change_of_mind",
+        }
+        if issue_type in clear_actionable_types:
+            confidence += 0.30
+        elif issue_type == "inquiry":
+            confidence += 0.20
+        elif issue_type == "refund":
+            # Customer stated 'refund' clearly, though policy eligibility reason is still unspecified
             confidence += 0.15
 
-        if intent == "refund_request" and not product_hint:
+        if order_id_hint:
+            confidence += 0.15
+
+        if product_hint:
+            confidence += 0.10
+
+        if is_conflicting:
+            confidence -= 0.25
+        elif is_ambiguous or issue_type == "ask_clarification":
             confidence -= 0.15
 
-        if issue_type == "inquiry" and intent == "inquiry":
-            confidence -= 0.1
-
-        return min(max(confidence, 0.0), 1.0)
+        return round(min(max(confidence, 0.0), 1.0), 2)
 
 
-def parse_user_input(text: str) -> Dict[str, any]:
+def parse_user_input(text: str) -> Dict[str, Any]:
     return InputParser.parse_user_input(text)

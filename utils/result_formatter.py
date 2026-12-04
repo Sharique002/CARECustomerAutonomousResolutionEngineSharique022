@@ -60,9 +60,21 @@ class ResultFormatter:
             actions = list(base_result.get("actions") or [])
             reasoning_steps = list(base_result.get("reasoning_steps") or [])
 
-            # TASK 1: Safe inference control (never downgrade fraud/escalation decisions)
+            # TASK 1: Safe inference control (never downgrade fraud/escalation or factual read-only status lookups)
+            is_read_only_status_lookup = (
+                policy_applied in ("order_status_check", "shipping_status_check")
+                or (
+                    policy_applied == "return_policy"
+                    and parsed_input.get("issue_type") == "refund_status"
+                )
+            )
             downgraded = False
-            if inferred and min(confidence, calc_confidence) < 0.7 and decision_type not in ("escalate", "ask", "ask_clarification"):
+            if (
+                inferred
+                and min(confidence, calc_confidence) < 0.7
+                and decision_type not in ("escalate", "ask", "ask_clarification")
+                and not is_read_only_status_lookup
+            ):
                 decision_type = "ask_clarification"
                 policy_applied = "standard_policy"
                 update_reason = "Insufficient confidence due to inferred order. Clarification required before decision."
@@ -133,6 +145,7 @@ class ResultFormatter:
                     reasoning_steps = ["Order inferred from recent purchase due to missing product details"] + reasoning_steps
 
             action_status = ResultFormatter._derive_action_status(actions, decision_type, base_result.get("status"))
+            result_state = ResultFormatter._derive_result_state(decision_type, action_status, base_result.get("status"))
             if downgraded:
                 requires_escalation = False
             else:
@@ -155,6 +168,8 @@ class ResultFormatter:
                 "requires_escalation": requires_escalation,
                 "actions": actions,
                 "action_status": action_status,
+                "result_state": result_state,
+                "simulated": True,
                 "tools_used": base_result.get("tools_used", []),
                 "processing_time_ms": base_result.get("processing_time_ms"),
                 "fraud_details": base_result.get("fraud_details"),
@@ -165,6 +180,24 @@ class ResultFormatter:
 
         except Exception:
             return ResultFormatter._safe_fallback(inferred)
+
+    @staticmethod
+    def _derive_result_state(
+        decision_type: str,
+        action_status: str,
+        ticket_status: Optional[str],
+    ) -> str:
+        if ticket_status == "failed" or action_status == "failed":
+            return "failed"
+        if decision_type in ("ask", "ask_clarification"):
+            return "needs_info"
+        if decision_type == "escalate" or action_status == "recommended":
+            return "recommended"
+        if decision_type == "reply":
+            return "completed"
+        if action_status == "pending":
+            return "pending"
+        return "simulated"
 
     @staticmethod
     def _derive_action_status(actions: list, decision_type: str, ticket_status: Optional[str]) -> str:
@@ -214,6 +247,8 @@ class ResultFormatter:
             "requires_escalation": False,
             "actions": [],
             "action_status": "pending",
+            "result_state": "needs_info",
+            "simulated": True,
             "status": "fallback",
         }
 

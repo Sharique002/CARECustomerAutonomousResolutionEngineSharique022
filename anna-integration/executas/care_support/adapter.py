@@ -324,12 +324,12 @@ def process_care_support(
         from utils.confidence_calculator import ConfidenceCalculator
         from utils.dynamic_helpers import (
             create_dynamic_ticket,
-            find_relevant_order,
             generate_reasoning,
             get_customer_by_email,
             get_customer_by_id,
             get_product,
             normalize_policy_name,
+            resolve_order_for_customer,
             validate_user_input,
         )
         from utils.input_parser import parse_user_input
@@ -421,17 +421,31 @@ def process_care_support(
 
         customer_id = customer.get("customer_id") or customer.get("id")
         product_hint = parsed.get("product_hint")
-        explicit_order_id = validated.order_id or parsed.get("order_id_hint")
+        msg_order_id = parsed.get("order_id_hint")
+        if validated.order_id and msg_order_id and validated.order_id.upper() != msg_order_id.upper():
+            return build_error_envelope(
+                ERR_ORDER_NOT_FOUND,
+                f"Specified order_id ({validated.order_id}) conflicts with order ID mentioned in message ({msg_order_id}).",
+                status="order_conflict",
+                requires_escalation=False,
+                duration_ms=_elapsed_ms(),
+            )
 
-        order, inferred = find_relevant_order(
+        explicit_order_id = validated.order_id or msg_order_id
+
+        order_resolution = resolve_order_for_customer(
             customer_id,
             product_hint=product_hint,
             allow_inference=True,
             explicit_order_id=explicit_order_id,
         )
+        order = order_resolution["order"]
+        inferred = bool(order_resolution["inferred"])
 
-        # Explicit order requested by caller/text was not found on this customer account
-        if explicit_order_id and not order:
+        # Explicit order requested by caller/text was not found or belongs to a different customer
+        if order_resolution["status"] in ("unknown_order", "unauthorized_order") or (
+            explicit_order_id and not order
+        ):
             return build_error_envelope(
                 ERR_ORDER_NOT_FOUND,
                 "The specified order ID was not found for this customer account.",
@@ -455,8 +469,19 @@ def process_care_support(
                 product_missing = True
 
         # Safe handling when an order exists but product catalog data is missing
-        if order and product_missing:
-            ticket, inferred = create_dynamic_ticket(parsed, customer, order, inferred)
+        if (
+            order
+            and product_missing
+            and parsed.get("issue_type") not in ("order_status", "shipping_inquiry", "refund_status")
+        ):
+            ticket, inferred = create_dynamic_ticket(
+                parsed,
+                customer,
+                order,
+                inferred,
+                order_resolution=order_resolution,
+                explicit_order_id=explicit_order_id,
+            )
             return build_success_envelope(
                 {
                     "ticket_id": ticket.get("ticket_id"),
@@ -494,7 +519,14 @@ def process_care_support(
                 duration_ms=_elapsed_ms(),
             )
 
-        ticket, inferred = create_dynamic_ticket(parsed, customer, order, inferred)
+        ticket, inferred = create_dynamic_ticket(
+            parsed,
+            customer,
+            order,
+            inferred,
+            order_resolution=order_resolution,
+            explicit_order_id=explicit_order_id,
+        )
 
         brain = AgentBrain(logger)
         raw_result = asyncio.run(brain.process_ticket(ticket))

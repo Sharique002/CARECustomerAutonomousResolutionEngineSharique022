@@ -1,4 +1,4 @@
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from dataclasses import dataclass
 from datetime import datetime
 import re
@@ -18,6 +18,8 @@ class Order:
     refund_status: Optional[str] = None
     notes: Optional[str] = None
     return_deadline: Optional[datetime] = None
+    order_date: Optional[str] = None
+    delivery_date: Optional[str] = None
 
 
 @dataclass
@@ -34,6 +36,7 @@ class Ticket:
     id: str
     issue_type: str
     body: str
+    metadata: Optional[Dict[str, Any]] = None
 
 
 @dataclass
@@ -153,13 +156,10 @@ class DecisionEngine:
         if 'refund_status' in issue:
             if not order or not order.id:
                 steps.append('Refund status inquiry missing valid order')
-                return DecisionOutput(
-                    decision_type='ask',
-                    confidence=0.85,
-                    policy_applied='order_validation',
-                    reason='Order ID required to check refund status. Please provide your order ID.',
-                    reasoning_steps=steps,
-                    requires_escalation=False
+                return self._missing_order_output(
+                    steps,
+                    ticket,
+                    'Order ID required to check refund status. Please provide your order ID.',
                 )
             steps.append(f'Order: {order.id} ({order.status})')
             if order.refund_status == 'refunded':
@@ -168,7 +168,7 @@ class DecisionEngine:
                     decision_type='reply',
                     confidence=0.95,
                     policy_applied='return_policy',
-                    reason='Refund confirmed. Your refund will appear in 5-7 business days.',
+                    reason='Refund confirmed in order records. Your refund should appear in 5-7 business days.',
                     reasoning_steps=steps,
                     requires_escalation=False
                 )
@@ -182,27 +182,19 @@ class DecisionEngine:
                 requires_escalation=False
             )
 
-        # SHIPPING/TRANSIT INQUIRY (checked before generic 'inquiry' substring)
-        if 'shipping' in issue or 'transit' in issue:
+        # ORDER STATUS & SHIPPING/TRANSIT INQUIRY (checked before generic 'inquiry' substring)
+        is_shipping_query = ('shipping' in issue or 'transit' in issue)
+        is_order_status_query = ('order_status' in issue)
+        if is_shipping_query or is_order_status_query:
             if not order or not order.id:
-                steps.append('Shipping inquiry missing valid order')
-                return DecisionOutput(
-                    decision_type='ask',
-                    confidence=0.85,
-                    policy_applied='order_validation',
-                    reason='Order ID required to check shipping status. Please provide your order ID.',
-                    reasoning_steps=steps,
-                    requires_escalation=False
+                steps.append('Status inquiry missing valid order')
+                default_msg = (
+                    'Order ID required to check shipping status. Please provide your order ID.'
+                    if is_shipping_query
+                    else 'Order ID required to check order status. Please provide your order ID.'
                 )
-            steps.append('Shipping status inquiry - providing tracking info')
-            return DecisionOutput(
-                decision_type='reply',
-                confidence=0.85,
-                policy_applied='shipping_status_check',
-                reason='Order tracking information provided.',
-                reasoning_steps=steps,
-                requires_escalation=False
-            )
+                return self._missing_order_output(steps, ticket, default_msg)
+            return self._build_order_status_output(order, is_shipping=is_shipping_query, steps=steps)
 
         # AMBIGUOUS / GREETING / CONFLICTING INTENT CLARIFICATION
         if 'clarification' in issue or issue in ('ask', 'other'):
@@ -230,13 +222,10 @@ class DecisionEngine:
 
         if not order or not order.id:
             steps.append('No valid order found')
-            return DecisionOutput(
-                decision_type='ask',
-                confidence=0.85,
-                policy_applied='order_validation',
-                reason='Order ID required. Please provide your order ID.',
-                reasoning_steps=steps,
-                requires_escalation=False
+            return self._missing_order_output(
+                steps,
+                ticket,
+                'Order ID required. Please provide your order ID.',
             )
 
         steps.append(f'Order: {order.id} ({order.status})')
@@ -248,7 +237,7 @@ class DecisionEngine:
                 decision_type='reply',
                 confidence=0.95,
                 policy_applied='return_policy',
-                reason='Refund confirmed. Your refund will appear in 5-7 business days.',
+                reason='Refund confirmed in order records. Your refund should appear in 5-7 business days.',
                 reasoning_steps=steps,
                 requires_escalation=False
             )
@@ -260,7 +249,7 @@ class DecisionEngine:
                 decision_type='refund',
                 confidence=0.95,
                 policy_applied='damaged_item_policy',
-                reason='Item arrived damaged. Full refund approved immediately without return required.',
+                reason='Item arrived damaged. Full refund approved immediately without return required (simulated policy evaluation; no external payment gateway connected).',
                 reasoning_steps=steps,
                 requires_escalation=False
             )
@@ -268,12 +257,12 @@ class DecisionEngine:
         # CANCELLATION (PROCESSING / SHIPPED / DELIVERED)
         if 'cancel' in issue:
             if order.status == 'processing':
-                steps.append('Order still processing - cancellation approved')
+                steps.append('Order still processing - cancellation eligible')
                 return DecisionOutput(
                     decision_type='cancel',
                     confidence=0.95,
                     policy_applied='return_policy',
-                    reason='Order cancelled. Full refund will process in 5-7 business days.',
+                    reason='Order is still processing and eligible for cancellation (simulated evaluation; no external OMS connected).',
                     reasoning_steps=steps,
                     requires_escalation=False
                 )
@@ -577,4 +566,100 @@ class DecisionEngine:
             reason='Please provide more details about your issue to help us resolve it.',
             reasoning_steps=steps,
             requires_escalation=False
+        )
+
+    def _missing_order_output(
+        self,
+        steps: List[str],
+        ticket: Ticket,
+        default_reason: str,
+    ) -> DecisionOutput:
+        """Build targeted order-clarification response from resolution metadata."""
+        meta = ticket.metadata if isinstance(ticket.metadata, dict) else {}
+        missing_info = meta.get('missing_info')
+        candidates = meta.get('candidate_order_ids') or []
+        req_order = meta.get('explicit_order_requested')
+        product_hint = meta.get('product_hint')
+
+        if missing_info in ('multiple_orders', 'order_selection') and candidates:
+            cand_list = ', '.join(str(cid) for cid in candidates)
+            reason = (
+                f'Multiple orders are on your account ({cand_list}). '
+                'Please specify which order ID you would like us to check.'
+            )
+        elif missing_info in ('unknown_order', 'valid_owned_order_id') and req_order:
+            reason = (
+                f'Order {req_order} was not found on your account. '
+                'Please verify the order ID and provide a valid order.'
+            )
+        elif missing_info in ('product_mismatch', 'matching_order_for_product') and product_hint:
+            reason = (
+                f'No order matching "{product_hint}" was found on your account. '
+                'Order ID required — please provide the specific order ID.'
+            )
+        elif missing_info == 'no_orders':
+            reason = 'No orders were found on your account. Please verify your account or provide an order ID.'
+        else:
+            reason = default_reason
+
+        return DecisionOutput(
+            decision_type='ask',
+            confidence=0.85,
+            policy_applied='order_validation',
+            reason=reason,
+            reasoning_steps=steps,
+            requires_escalation=False,
+        )
+
+    def _build_order_status_output(
+        self,
+        order: Order,
+        is_shipping: bool,
+        steps: List[str],
+    ) -> DecisionOutput:
+        """Build truthful order-status or shipping-status reply from stored order state."""
+        order_status = (order.status or 'unknown').strip().lower()
+        steps.append(f'Order {order.id} status lookup -> {order_status}')
+
+        if is_shipping:
+            policy_applied = 'shipping_status_check'
+            if order_status in ('shipped', 'in_transit'):
+                tracking = f' ({order.notes})' if order.notes else ''
+                reason = f'Order {order.id} is {order_status}. Order tracking information provided.{tracking}'
+            elif order_status == 'delivered':
+                delivered_on = f' on {order.delivery_date}' if order.delivery_date else ''
+                reason = f'Order {order.id} has already been delivered{delivered_on}.'
+            elif order_status == 'processing':
+                ordered_on = f' (ordered on {order.order_date})' if order.order_date else ''
+                reason = (
+                    f'Order {order.id} is currently processing{ordered_on} and has not shipped yet, '
+                    'so tracking information is not available yet.'
+                )
+            else:
+                reason = f'Order {order.id} currently has status "{order_status}".'
+            confidence = 0.88
+        else:
+            policy_applied = 'order_status_check'
+            if order_status == 'delivered':
+                delivered_on = f' on {order.delivery_date}' if order.delivery_date else ''
+                reason = f'Order {order.id} is delivered{delivered_on}.'
+            elif order_status in ('shipped', 'in_transit'):
+                tracking = f' ({order.notes})' if order.notes else ' Tracking information is available.'
+                reason = f'Order {order.id} is currently {order_status}.{tracking}'
+            elif order_status == 'processing':
+                ordered_on = f' (ordered on {order.order_date})' if order.order_date else ''
+                reason = f'Order {order.id} is currently processing{ordered_on} and has not shipped yet.'
+            else:
+                reason = f'Order {order.id} currently has status "{order_status}".'
+            if order.refund_status == 'refunded':
+                reason += ' A refund has also been recorded as completed.'
+            confidence = 0.90
+
+        return DecisionOutput(
+            decision_type='reply',
+            confidence=confidence,
+            policy_applied=policy_applied,
+            reason=reason,
+            reasoning_steps=steps,
+            requires_escalation=False,
         )

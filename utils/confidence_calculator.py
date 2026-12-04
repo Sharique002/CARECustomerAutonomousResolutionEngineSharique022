@@ -51,13 +51,22 @@ class ConfidenceCalculator:
 
         base_confidence = parsed_input.get("confidence", 0.5)
 
-        final_confidence = max(
-            0.0,
-            min(
-                1.0,
-                base_confidence + policy_clarity + risk_penalty + inference_penalty
+        if base_confidence <= 0.0 and not parsed_input.get("raw_text", "").strip():
+            final_confidence = 0.0
+        else:
+            final_confidence = max(
+                0.0,
+                min(
+                    1.0,
+                    base_confidence + policy_clarity + risk_penalty + inference_penalty,
+                ),
             )
-        )
+            if (
+                parsed_input.get("is_conflicting")
+                or parsed_input.get("is_ambiguous")
+                or parsed_input.get("issue_type") in ("ask_clarification", "ask")
+            ):
+                final_confidence = min(final_confidence, 0.45)
 
         # Generate confidence reason
         confidence_reason = ConfidenceCalculator._generate_confidence_reason(
@@ -110,8 +119,11 @@ class ConfidenceCalculator:
         score = 0.0
 
         issue_type = parsed_input.get("issue_type", "inquiry")
+        is_policy_question = bool(parsed_input.get("is_policy_question"))
 
-        if issue_type not in ["inquiry", "ask_clarification"] and not parsed_input.get("is_ambiguous"):
+        if is_policy_question and not parsed_input.get("is_ambiguous"):
+            score += 0.15
+        elif issue_type not in ["inquiry", "ask_clarification"] and not parsed_input.get("is_ambiguous"):
             score += 0.1
 
         if order and order.get("status") in ("delivered", "processing", "shipped", "in_transit"):
@@ -138,11 +150,12 @@ class ConfidenceCalculator:
 
         if parsed_input.get("is_conflicting"):
             penalty -= 0.15
-        elif parsed_input.get("is_ambiguous"):
-            penalty -= 0.05
+        elif parsed_input.get("is_ambiguous") or issue_type in ("ask_clarification", "ask"):
+            penalty -= 0.1
 
-        intent = parsed_input.get("intent", "")
-        if intent == "complaint" and not order:
+        if not order and not parsed_input.get("is_policy_question"):
+            penalty -= 0.1
+        elif parsed_input.get("intent", "") == "complaint" and not order:
             penalty -= 0.05
 
         return penalty
@@ -179,17 +192,21 @@ class ConfidenceCalculator:
         """Generate explanation for confidence score."""
         if confidence >= 0.9:
             if inferred:
-                return "High confidence despite inferred order. Clear policy match and delivered order status."
-            return "High confidence due to clear policy match and complete data"
+                return "High confidence despite inferred order. Clear policy match and verified order status."
+            if data_completeness >= 0.75:
+                return "High confidence due to clear policy match and complete data"
+            return "High confidence due to clear policy match"
 
         if confidence >= 0.8:
             if inferred:
                 return "Good confidence with inferred order. Policy application clear."
-            return "Good confidence due to clear data and policy alignment"
+            if data_completeness >= 0.75:
+                return "Good confidence due to clear data and policy alignment"
+            return "Good confidence due to clear policy alignment"
 
         if confidence >= 0.7:
             if inferred:
-                return "Moderate confidence. Reduced due to inferred order requiring clarification."
+                return "Moderate confidence. Reduced due to inferred order."
             return "Moderate confidence. Some data gaps but policy is clear"
 
         if confidence >= 0.6:
@@ -199,5 +216,8 @@ class ConfidenceCalculator:
 
         if inferred and inference_penalty < -0.1:
             return "Insufficient confidence due to inferred order. Clarification required before decision."
+
+        if data_completeness <= 0.25 and risk_penalty < 0:
+            return "Low confidence due to missing order or issue details. Clarification required."
 
         return "Confidence below decision threshold. Clarification required"

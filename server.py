@@ -182,7 +182,8 @@ def _resolve_verified_customer(
     if not clean_email and not clean_customer_id:
         return None, ProcessResponse(
             decision_type="ask",
-            confidence=0.5,
+            confidence=0.35,
+            confidence_reason="Low confidence: customer identity is missing.",
             policy_applied="identity_validation",
             reason="Customer identification is required. Please provide a registered email address or customer ID.",
             explanation="To verify your account and check order eligibility, please enter your registered email address or customer ID.",
@@ -203,7 +204,8 @@ def _resolve_verified_customer(
                 content={
                     "detail": "Provided email and customer_id do not match the same account.",
                     "decision_type": "ask",
-                    "confidence": 0.5,
+                    "confidence": 0.35,
+                    "confidence_reason": "Low confidence: provided email and customer ID conflict.",
                     "policy_applied": "identity_validation",
                     "reason": "Provided email and customer ID belong to different customer accounts.",
                     "requires_escalation": False,
@@ -218,7 +220,8 @@ def _resolve_verified_customer(
     if (clean_email and not email_customer) or (clean_customer_id and not id_customer):
         return None, ProcessResponse(
             decision_type="ask",
-            confidence=0.5,
+            confidence=0.35,
+            confidence_reason="Low confidence: customer account could not be verified.",
             policy_applied="identity_validation",
             reason="Customer account could not be verified. Please provide a valid registered email or customer ID.",
             explanation="No matching customer account was found for the provided identification.",
@@ -472,6 +475,8 @@ async def process_ticket(request: ProcessRequest):
         ):
             if result.get("decision_type") != "ask":
                 result["decision_type"] = "ask"
+                result["confidence"] = 0.40
+                result["confidence_reason"] = "Low confidence: specified order ID was not found."
                 result["policy_applied"] = "order_validation"
                 result["reason"] = (
                     f"Order {explicit_order_id} was not found on your account. "
@@ -480,6 +485,9 @@ async def process_ticket(request: ProcessRequest):
                 result["action_status"] = "pending"
                 result["result_state"] = "needs_info"
                 result["requires_escalation"] = False
+            elif (result.get("confidence") or 0) > 0.45:
+                result["confidence"] = 0.40
+                result["confidence_reason"] = "Low confidence: specified order ID was not found."
             resp_status = "order_not_found"
             resp_error = f"Order {explicit_order_id} not found"
 

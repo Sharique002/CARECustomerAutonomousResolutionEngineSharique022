@@ -95,20 +95,59 @@ export interface ProcessRequestOptions {
 // ─── Configuration & Helpers ─────────────────────────────────
 
 const DEFAULT_API_BASE = "http://localhost:8000";
-const DEFAULT_TIMEOUT_MS = 15000;
+const DEFAULT_TIMEOUT_MS = 45000;
+
+function isLoopbackHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === "localhost" || lower === "127.0.0.1" || lower === "[::1]";
+}
 
 export function getApiBaseUrl(override?: string): string {
   const raw = override ?? process.env.NEXT_PUBLIC_API_URL ?? DEFAULT_API_BASE;
-  return raw.trim().replace(/\/+$/, "") || DEFAULT_API_BASE;
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  const candidate = trimmed || DEFAULT_API_BASE;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    throw new CareApiError(
+      "config",
+      "CARE API URL configuration is invalid. Expected an HTTP or HTTPS URL."
+    );
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new CareApiError(
+      "config",
+      "CARE API URL must use http:// or https://."
+    );
+  }
+
+  if (
+    !override &&
+    typeof window !== "undefined" &&
+    window.location?.protocol === "https:" &&
+    !isLoopbackHost(window.location.hostname) &&
+    isLoopbackHost(parsed.hostname)
+  ) {
+    throw new CareApiError(
+      "config",
+      "CARE API endpoint is not configured for production (NEXT_PUBLIC_API_URL points to localhost)."
+    );
+  }
+
+  return candidate;
 }
 
 export function isDemoMockEnabled(
-  env: Record<string, string | undefined> = process.env
+  envOverride?: Record<string, string | undefined>
 ): boolean {
-  return (
-    env.NODE_ENV !== "production" &&
-    env.NEXT_PUBLIC_CARE_DEMO_MODE === "true"
-  );
+  const nodeEnv = envOverride ? envOverride.NODE_ENV : process.env.NODE_ENV;
+  const demoFlag = envOverride
+    ? envOverride.NEXT_PUBLIC_CARE_DEMO_MODE
+    : process.env.NEXT_PUBLIC_CARE_DEMO_MODE;
+  return nodeEnv !== "production" && demoFlag === "true";
 }
 
 export function validateCareResponse(payload: unknown): CareResponse {
@@ -158,10 +197,29 @@ function extractHttpErrorMessage(
       }
     }
   }
+  if (status === 502 || status === 503 || status === 504) {
+    return `CARE backend is temporarily unavailable (HTTP ${status}). Wait a moment and retry.`;
+  }
   return `CARE API request failed (HTTP ${status}).`;
 }
 
 // ─── API Client ───────────────────────────────────────────────
+
+export async function warmUpBackend(
+  options: ProcessRequestOptions = {}
+): Promise<boolean> {
+  try {
+    const baseUrl = getApiBaseUrl(options.apiBase);
+    const fetchFn = options.fetchFn ?? fetch;
+    const response = await fetchFn(`${baseUrl}/health`, {
+      method: "GET",
+      signal: options.signal,
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
 
 export async function processRequest(
   request: CareRequest,
@@ -217,7 +275,7 @@ export async function processRequest(
       if (!response.ok) {
         throw new CareApiError(
           "http",
-          `CARE API returned HTTP ${response.status}.`,
+          extractHttpErrorMessage(response.status, null),
           response.status
         );
       }

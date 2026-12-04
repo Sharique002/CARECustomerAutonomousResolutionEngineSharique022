@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import ChatInput from "@/components/ChatInput";
 import LoadingFlow from "@/components/LoadingFlow";
 import DecisionView from "@/components/DecisionView";
@@ -9,6 +9,7 @@ import {
   getMockResponse,
   isDemoMockEnabled,
   processRequest,
+  warmUpBackend,
 } from "@/lib/api";
 import type { CareResponse } from "@/lib/api";
 
@@ -44,6 +45,15 @@ export default function HomePage() {
   const activeRequestRef = useRef<AbortController | null>(null);
   const demoEnabled = isDemoMockEnabled();
 
+  useEffect(() => {
+    const warmupController = new AbortController();
+    void warmUpBackend({ signal: warmupController.signal });
+    return () => {
+      warmupController.abort();
+      activeRequestRef.current?.abort();
+    };
+  }, []);
+
   const submitPayload = useCallback(
     async (text: string, email: string, orderId: string) => {
       if (activeRequestRef.current) {
@@ -74,6 +84,8 @@ export default function HomePage() {
             setErrorTitle("Request timed out");
           } else if (err.code === "network") {
             setErrorTitle("Backend service unavailable");
+          } else if (err.code === "config") {
+            setErrorTitle("Invalid request or configuration");
           } else if (err.code === "http") {
             setErrorTitle(
               err.statusCode

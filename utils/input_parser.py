@@ -105,8 +105,8 @@ class InputParser:
             (
                 re.compile(r"\border\s+status\b"),
                 re.compile(r"\b(?:current\s+)?status\s+of\s+(?:my\s+|the\s+)?(?:order|purchase|ord-\d+)\b"),
-                re.compile(r"\b(?:check|track)\s+(?:my\s+|the\s+)?(?:order|purchase)\b"),
-                re.compile(r"\b(?:check|track|status|lookup|look\s+up|find|inspect)\s+(?:order\s+)?ord-\d+\b"),
+                re.compile(r"\b(?:check|checking|track|tracking)\s+(?:my\s+|the\s+)?(?:order|purchase)\b"),
+                re.compile(r"\b(?:check|checking|track|tracking|status|lookup|look\s+up|find|inspect)\s+(?:order\s+)?ord-\d+\b"),
                 re.compile(r"\bupdate\s+on\s+(?:my\s+|the\s+)?(?:order|purchase|ord-\d+)\b"),
                 re.compile(r"\bwhat\s+happened\s+to\s+(?:my\s+|the\s+)?(?:order|purchase)\b"),
                 re.compile(r"\bhas\s+(?:my\s+order|the\s+order|it|ord-\d+)\s+(?:been\s+)?(?:shipped|delivered)\b"),
@@ -137,7 +137,20 @@ class InputParser:
     )
 
     _POLICY_INQUIRY_RE = re.compile(
-        r"\b(?:return\s+policy|warranty(?:\s+policy)?|exchange\s+policy|policy\s+details|what\s+is\s+your\s+.*policy|do\s+you\s+offer\s+exchanges|how\s+do\s+returns\s+work)\b"
+        r"\b(?:"
+        r"(?:return|refund|warranty|exchange|shipping)\s+policy"
+        r"|policy\s+details"
+        r"|what\s+(?:is|are)\s+your\b.*?\b(?:policy|warranty|return\s+window|hours)"
+        r"|do\s+you\s+offer\s+exchanges"
+        r"|how\s+do(?:es)?\s+(?:returns?|refunds?|exchanges?|warranty)\s+work"
+        r"|how\s+long\s+(?:is|are|do|does|will)\b.*?\b(?:return\s+window|refunds?|returns?|shipping|delivery|warranty)"
+        r"|(?:what|which)\s+items\b.*?\b(?:returnable|eligible|covered)"
+        r"|what\s+(?:is\s+)?covered\s+under\s+warranty"
+        r")\b"
+    )
+
+    _AMBIGUOUS_DISSATISFACTION_RE = re.compile(
+        r"\bnot\s+what\s+i\s+wanted\b"
     )
 
     _VAGUE_HELP_RE = re.compile(
@@ -177,6 +190,7 @@ class InputParser:
                 "urgency": "normal",
                 "is_conflicting": False,
                 "is_ambiguous": True,
+                "is_policy_question": False,
                 "raw_text": safe_text,
                 "confidence": 0.0,
             }
@@ -212,6 +226,7 @@ class InputParser:
             "urgency": urgency,
             "is_conflicting": flags["is_conflicting"],
             "is_ambiguous": flags["is_ambiguous"],
+            "is_policy_question": flags["is_policy_question"],
             "raw_text": safe_text,
             "confidence": confidence,
         }
@@ -225,19 +240,35 @@ class InputParser:
     ) -> Tuple[str, Dict[str, bool]]:
         # Pure greetings should request clarification rather than policy actions
         if cls._GREETING_RE.fullmatch(normalized):
-            return "ask_clarification", {"is_conflicting": False, "is_ambiguous": True}
+            return "ask_clarification", {
+                "is_conflicting": False,
+                "is_ambiguous": True,
+                "is_policy_question": False,
+            }
 
         # Explicit contradictory/conflicting phrases must ask for clarification
         if any(pat.search(normalized) for pat in cls._CONFLICT_PATTERNS):
-            return "ask_clarification", {"is_conflicting": True, "is_ambiguous": True}
+            return "ask_clarification", {
+                "is_conflicting": True,
+                "is_ambiguous": True,
+                "is_policy_question": False,
+            }
 
         # Vague help request without a concrete question or actionable intent
         if cls._VAGUE_HELP_RE.fullmatch(normalized) and not order_id_hint:
-            return "ask_clarification", {"is_conflicting": False, "is_ambiguous": True}
+            return "ask_clarification", {
+                "is_conflicting": False,
+                "is_ambiguous": True,
+                "is_policy_question": False,
+            }
 
-        # Policy FAQ questions (before return/warranty words falsely trigger product actions)
+        # Genuine policy FAQ questions (before return/warranty words falsely trigger product actions)
         if cls._POLICY_INQUIRY_RE.search(normalized):
-            return "inquiry", {"is_conflicting": False, "is_ambiguous": False}
+            return "inquiry", {
+                "is_conflicting": False,
+                "is_ambiguous": False,
+                "is_policy_question": True,
+            }
 
         matched_categories: List[str] = []
         for category, patterns in cls._CATEGORY_PATTERNS:
@@ -252,27 +283,71 @@ class InputParser:
             or "shipping_inquiry" in matched_categories
             or "order_status" in matched_categories
         ):
-            return "ask_clarification", {"is_conflicting": True, "is_ambiguous": True}
+            return "ask_clarification", {
+                "is_conflicting": True,
+                "is_ambiguous": True,
+                "is_policy_question": False,
+            }
 
         if "damaged" in matched_categories and "change_of_mind" in matched_categories:
-            return "ask_clarification", {"is_conflicting": True, "is_ambiguous": True}
+            return "ask_clarification", {
+                "is_conflicting": True,
+                "is_ambiguous": True,
+                "is_policy_question": False,
+            }
 
         if matched_categories:
             # Explicit 'refund_status' takes precedence over generic 'order_status' if both matched
-            if "refund_status" in matched_categories and "damaged" not in matched_categories and "wrong_item" not in matched_categories:
-                return "refund_status", {"is_conflicting": False, "is_ambiguous": False}
-            return matched_categories[0], {"is_conflicting": False, "is_ambiguous": False}
+            if (
+                "refund_status" in matched_categories
+                and "damaged" not in matched_categories
+                and "wrong_item" not in matched_categories
+            ):
+                return "refund_status", {
+                    "is_conflicting": False,
+                    "is_ambiguous": False,
+                    "is_policy_question": False,
+                }
+            return matched_categories[0], {
+                "is_conflicting": False,
+                "is_ambiguous": False,
+                "is_policy_question": False,
+            }
 
         # Explicit refund request without defect/damage/policy-question phrasing
         if intent == "refund_request":
-            return "refund", {"is_conflicting": False, "is_ambiguous": False}
+            return "refund", {
+                "is_conflicting": False,
+                "is_ambiguous": False,
+                "is_policy_question": False,
+            }
 
         # Generic policy/question wording without actionable defect/order keywords
-        if intent == "question" and re.search(r"\b(?:policy|warranty|exchange|return\s+window|how\s+long|what\s+is\s+your)\b", normalized):
-            return "inquiry", {"is_conflicting": False, "is_ambiguous": False}
+        if intent == "question" and re.search(
+            r"\b(?:policy|warranty|exchange|return\s+window|how\s+long|what\s+is\s+your)\b",
+            normalized,
+        ):
+            return "inquiry", {
+                "is_conflicting": False,
+                "is_ambiguous": False,
+                "is_policy_question": True,
+            }
 
-        # Unclear / conversational statements without explicit actionable intent default to low-confidence inquiry
-        return "inquiry", {"is_conflicting": False, "is_ambiguous": True}
+        # Unqualified item dissatisfaction without explicit wrong_item/return phrasing stays low-confidence inquiry
+        if cls._AMBIGUOUS_DISSATISFACTION_RE.search(normalized):
+            return "inquiry", {
+                "is_conflicting": False,
+                "is_ambiguous": True,
+                "is_policy_question": False,
+            }
+
+        # All other vague/unclassified requests ("I need some help with something.", "I have a problem.", etc.)
+        # must request clarification rather than triggering generic knowledge-base answers.
+        return "ask_clarification", {
+            "is_conflicting": False,
+            "is_ambiguous": True,
+            "is_policy_question": False,
+        }
 
     @staticmethod
     def _detect_order_id_hint(text: str) -> Optional[str]:
@@ -347,9 +422,9 @@ class InputParser:
             confidence += 0.10
 
         if is_conflicting:
-            confidence -= 0.25
+            confidence = min(confidence - 0.25, 0.40)
         elif is_ambiguous or issue_type == "ask_clarification":
-            confidence -= 0.15
+            confidence = min(confidence - 0.15, 0.45)
 
         return round(min(max(confidence, 0.0), 1.0), 2)
 

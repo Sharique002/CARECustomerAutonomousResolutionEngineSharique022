@@ -196,17 +196,10 @@ class DecisionEngine:
                 return self._missing_order_output(steps, ticket, default_msg)
             return self._build_order_status_output(order, is_shipping=is_shipping_query, steps=steps)
 
-        # AMBIGUOUS / GREETING / CONFLICTING INTENT CLARIFICATION
+        # AMBIGUOUS / GREETING / VAGUE / CONFLICTING INTENT CLARIFICATION
         if 'clarification' in issue or issue in ('ask', 'other'):
             steps.append('Request lacks clear actionable intent - asking for clarification')
-            return DecisionOutput(
-                decision_type='ask_clarification',
-                confidence=0.60,
-                policy_applied='standard_policy',
-                reason='Please provide more details about your issue to help us resolve it.',
-                reasoning_steps=steps,
-                requires_escalation=False
-            )
+            return self._clarification_output(steps, ticket, order)
 
         # PRIORITY 2: INQUIRY (ALWAYS REPLY)
         if 'inquiry' in issue or 'question' in issue:
@@ -550,7 +543,7 @@ class DecisionEngine:
             steps.append('Refund requested without specific eligibility reason - requesting clarification')
             return DecisionOutput(
                 decision_type='ask_clarification',
-                confidence=0.65,
+                confidence=0.45,
                 policy_applied='return_policy',
                 reason='Please clarify the reason for your refund request (e.g., damaged on arrival, defective, wrong item, or change of mind).',
                 reasoning_steps=steps,
@@ -559,13 +552,52 @@ class DecisionEngine:
 
         # Default: need more information
         steps.append('Issue does not match standard patterns - need clarification')
+        return self._clarification_output(steps, ticket, order)
+
+    def _clarification_output(
+        self,
+        steps: List[str],
+        ticket: Ticket,
+        order: Optional[Order],
+    ) -> DecisionOutput:
+        """Build a meaningful, contextual clarification prompt without inventing an issue category."""
+        meta = ticket.metadata if isinstance(ticket.metadata, dict) else {}
+        missing_info = meta.get('missing_info')
+        candidates = meta.get('candidate_order_ids') or []
+        body_lower = (ticket.body or '').lower()
+
+        if 'order' in body_lower:
+            if missing_info in ('multiple_orders', 'order_selection') and candidates:
+                cand_list = ', '.join(str(cid) for cid in candidates)
+                reason = (
+                    f'I can help with your order. Multiple orders are on your account ({cand_list}) — '
+                    'please provide more details on which order ID you mean and what went wrong '
+                    '(for example, damaged item, defect, wrong item, or delivery issue).'
+                )
+            elif order and order.id:
+                reason = (
+                    f'Could you please share more details about what is happening with order {order.id} '
+                    '(for example, damaged item, defect, wrong item, delivery delay, or return request)?'
+                )
+            else:
+                reason = (
+                    'Could you please share more details about what went wrong with your order '
+                    '(for example, damaged item, defect, wrong item, or delivery status) along with your order ID?'
+                )
+        else:
+            reason = (
+                'I would be glad to help. Could you please provide more details about what you need assistance with '
+                '(for example, checking an order status, reporting a damaged/defective item, cancelling an order, or asking about returns)?'
+            )
+
+        conf = 0.40 if (order and order.id) else 0.35
         return DecisionOutput(
             decision_type='ask_clarification',
-            confidence=0.65,
+            confidence=conf,
             policy_applied='standard_policy',
-            reason='Please provide more details about your issue to help us resolve it.',
+            reason=reason,
             reasoning_steps=steps,
-            requires_escalation=False
+            requires_escalation=False,
         )
 
     def _missing_order_output(
@@ -604,7 +636,7 @@ class DecisionEngine:
 
         return DecisionOutput(
             decision_type='ask',
-            confidence=0.85,
+            confidence=0.40,
             policy_applied='order_validation',
             reason=reason,
             reasoning_steps=steps,

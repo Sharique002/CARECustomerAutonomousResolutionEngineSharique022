@@ -359,8 +359,8 @@ def process_care_support(
                 {
                     "ticket_id": None,
                     "decision": "ask_clarification",
-                    "confidence": 0.5,
-                    "confidence_reason": "Customer identification is required before verifying account or order records.",
+                    "confidence": 0.35,
+                    "confidence_reason": "Low confidence: customer identification is required before verifying account or order records.",
                     "confidence_breakdown": {
                         "data_completeness": 0.0,
                         "policy_clarity": 0.0,

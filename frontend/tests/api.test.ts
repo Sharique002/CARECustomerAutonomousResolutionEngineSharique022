@@ -8,6 +8,7 @@ import {
   isDemoMockEnabled,
   processRequest,
   validateCareResponse,
+  warmUpBackend,
 } from "../lib/api.ts";
 
 test("processRequest succeeds and sends input, email, and order_id cleanly", async () => {
@@ -170,4 +171,52 @@ test("isDemoMockEnabled never activates in production and getMockResponse marks 
   assert.equal(mock.simulated, true);
   assert.equal(mock.decision_type, "refund");
   assert.equal(getApiBaseUrl("https://care-api-aytm.onrender.com///"), "https://care-api-aytm.onrender.com");
+});
+
+test("processRequest surfaces gateway 502/503 non-JSON errors clearly and rejects invalid API URLs", async () => {
+  const gatewayErrorFetch: typeof fetch = async () =>
+    new Response("<html><body>502 Bad Gateway</body></html>", {
+      status: 502,
+      headers: { "Content-Type": "text/html" },
+    });
+
+  await assert.rejects(
+    () =>
+      processRequest(
+        { text: "Check ORD-1008", email: "henry.marsh@email.com" },
+        { apiBase: "https://care-api-aytm.onrender.com", fetchFn: gatewayErrorFetch }
+      ),
+    (err: unknown) => {
+      assert.ok(err instanceof CareApiError);
+      assert.equal(err.code, "http");
+      assert.equal(err.statusCode, 502);
+      assert.match(err.message, /temporarily unavailable/i);
+      return true;
+    }
+  );
+
+  assert.throws(
+    () => getApiBaseUrl("not-a-valid-url"),
+    (err: unknown) => err instanceof CareApiError && err.code === "config"
+  );
+  assert.throws(
+    () => getApiBaseUrl("ftp://care-api.example.com"),
+    (err: unknown) => err instanceof CareApiError && err.code === "config"
+  );
+});
+
+test("warmUpBackend checks /health without throwing when backend is offline", async () => {
+  const ok = await warmUpBackend({
+    apiBase: "http://127.0.0.1:8000",
+    fetchFn: async () => new Response('{"status":"healthy"}', { status: 200 }),
+  });
+  assert.equal(ok, true);
+
+  const down = await warmUpBackend({
+    apiBase: "http://127.0.0.1:8000",
+    fetchFn: async () => {
+      throw new TypeError("ECONNREFUSED");
+    },
+  });
+  assert.equal(down, false);
 });

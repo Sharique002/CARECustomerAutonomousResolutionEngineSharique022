@@ -85,6 +85,18 @@ class ResultFormatter:
             else:
                 update_reason = base_result.get("reason", "")
 
+            # TASK 1 & Confidence Calibration: keep low confidence on downgraded / ambiguous / missing-info outcomes
+            if downgraded:
+                confidence = ConfidenceCalculator.validate_confidence(
+                    min(confidence, calc_confidence, 0.45)
+                )
+            elif decision_type == "ask" and policy_applied in ("order_validation", "identity_validation"):
+                confidence = ConfidenceCalculator.validate_confidence(min(confidence, 0.45))
+            elif decision_type == "ask_clarification" and policy_applied != "fraud_detection_policy":
+                confidence = ConfidenceCalculator.validate_confidence(
+                    min(confidence, calc_confidence if parsed_input.get("is_ambiguous") else confidence, 0.45)
+                )
+
             if decision_type in ("ask", "ask_clarification"):
                 had_prior_actions = bool(actions)
                 clar_actions = [

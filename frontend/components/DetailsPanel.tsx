@@ -29,8 +29,11 @@ export default function DetailsPanel({ data }: DetailsPanelProps) {
       {/* Toggle Button */}
       <button
         id="care-details-toggle"
+        type="button"
+        aria-expanded={isExpanded}
         onClick={() => setIsExpanded(!isExpanded)}
         className="group flex items-center gap-2 text-sm text-[var(--color-text-secondary)]
+                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)] rounded-lg
                    hover:text-[var(--color-text-primary)] transition-colors duration-200"
       >
         <svg
@@ -140,6 +143,32 @@ export default function DetailsPanel({ data }: DetailsPanelProps) {
                     </div>
                   );
                 })}
+              </div>
+            </div>
+          )}
+
+          {/* Executed / Simulated Actions */}
+          {Array.isArray(data.actions) && data.actions.length > 0 && (
+            <div>
+              <h4 className="text-xs uppercase tracking-wider text-[var(--color-text-muted)] font-medium mb-3">
+                Actions Evaluated
+              </h4>
+              <div className="space-y-2">
+                {data.actions.map((item, idx) => (
+                  <div
+                    key={`${item.action}-${idx}`}
+                    className="bg-white/[0.02] rounded-xl p-3.5 border border-white/[0.05] text-xs space-y-1"
+                  >
+                    <div className="font-medium text-[var(--color-text-primary)]">
+                      {item.action.replace(/_/g, " ")}
+                    </div>
+                    {item.result && (
+                      <div className="text-[var(--color-text-secondary)] font-mono break-all">
+                        {JSON.stringify(item.result)}
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             </div>
           )}

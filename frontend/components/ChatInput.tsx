@@ -5,20 +5,29 @@ import { useRef, useEffect } from "react";
 interface ChatInputProps {
   text: string;
   email: string;
+  customerId: string;
   orderId: string;
   onTextChange: (value: string) => void;
   onEmailChange: (value: string) => void;
+  onCustomerIdChange: (value: string) => void;
   onOrderIdChange: (value: string) => void;
-  onSubmit: (text: string, email: string, orderId: string) => void;
+  onSubmit: (
+    text: string,
+    email: string,
+    customerId: string,
+    orderId: string
+  ) => void;
   isLoading: boolean;
 }
 
 export default function ChatInput({
   text,
   email,
+  customerId,
   orderId,
   onTextChange,
   onEmailChange,
+  onCustomerIdChange,
   onOrderIdChange,
   onSubmit,
   isLoading,
@@ -36,7 +45,7 @@ export default function ChatInput({
 
   const handleSubmit = () => {
     if (!text.trim() || isLoading) return;
-    onSubmit(text.trim(), email.trim(), orderId.trim());
+    onSubmit(text.trim(), email.trim(), customerId.trim(), orderId.trim());
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -78,10 +87,10 @@ export default function ChatInput({
           </div>
         </div>
 
-        {/* Email + Order ID + Submit Row */}
-        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
+        {/* Email + Customer ID + Order ID Grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
           {/* Email Input */}
-          <div className="flex-1">
+          <div>
             <label
               htmlFor="care-email-input"
               className="block text-xs text-[var(--color-text-muted)] mb-1.5 ml-1"
@@ -106,8 +115,34 @@ export default function ChatInput({
             />
           </div>
 
+          {/* Optional Customer ID Input */}
+          <div>
+            <label
+              htmlFor="care-customer-id-input"
+              className="block text-xs text-[var(--color-text-muted)] mb-1.5 ml-1"
+            >
+              Customer ID (optional)
+            </label>
+            <input
+              id="care-customer-id-input"
+              type="text"
+              value={customerId}
+              onChange={(e) => onCustomerIdChange(e.target.value)}
+              placeholder="C001"
+              disabled={isLoading}
+              className="w-full bg-white/[0.03] border border-white/[0.08] rounded-xl px-4 py-3
+                         text-sm text-[var(--color-text-primary)] uppercase
+                         placeholder:normal-case placeholder:text-[var(--color-text-muted)]
+                         focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]
+                         focus:border-[var(--color-accent)]/40 focus:bg-white/[0.05]
+                         transition-all duration-300
+                         disabled:opacity-50 disabled:cursor-not-allowed
+                         input-focus-glow"
+            />
+          </div>
+
           {/* Optional Order ID Input */}
-          <div className="sm:w-40">
+          <div>
             <label
               htmlFor="care-order-id-input"
               className="block text-xs text-[var(--color-text-muted)] mb-1.5 ml-1"
@@ -131,14 +166,28 @@ export default function ChatInput({
                          input-focus-glow"
             />
           </div>
+        </div>
 
-          {/* Submit Button */}
+        {/* Action & Hint Row */}
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
+          <p className="text-xs text-[var(--color-text-muted)] text-center sm:text-left opacity-80">
+            Press{" "}
+            <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[var(--color-text-secondary)] text-[10px] font-mono">
+              Enter
+            </kbd>{" "}
+            to send ·{" "}
+            <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[var(--color-text-secondary)] text-[10px] font-mono">
+              Shift+Enter
+            </kbd>{" "}
+            for new line
+          </p>
+
           <button
             id="care-resolve-button"
             type="button"
             onClick={handleSubmit}
             disabled={!text.trim() || isLoading}
-            className="group relative px-7 py-3 rounded-xl font-medium text-sm
+            className="group relative w-full sm:w-auto px-7 py-3 rounded-xl font-medium text-sm
                        bg-[var(--color-accent)] text-white
                        focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white
                        hover:brightness-110 hover:scale-[1.03]
@@ -163,6 +212,7 @@ export default function ChatInput({
                     height="16"
                     viewBox="0 0 16 16"
                     fill="none"
+                    aria-hidden="true"
                     className="transition-transform duration-200 group-hover:translate-x-0.5"
                   >
                     <path
@@ -178,19 +228,6 @@ export default function ChatInput({
             </span>
           </button>
         </div>
-
-        {/* Hint */}
-        <p className="text-xs text-[var(--color-text-muted)] text-center opacity-60">
-          Press{" "}
-          <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[var(--color-text-secondary)] text-[10px] font-mono">
-            Enter
-          </kbd>{" "}
-          to send ·{" "}
-          <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] text-[var(--color-text-secondary)] text-[10px] font-mono">
-            Shift+Enter
-          </kbd>{" "}
-          for new line
-        </p>
       </div>
     </div>
   );

@@ -296,11 +296,60 @@ export default function DecisionView({ data }: DecisionViewProps) {
         </div>
 
         {/* Confidence Bar */}
-        <div className="confidence-bar mb-6">
+        <div className="confidence-bar mb-5">
           <div
             className={`confidence-bar-fill ${config.barColor}`}
             style={{ width: `${confidencePercent}%` }}
           />
+        </div>
+
+        {/* Visible Decision Metadata Summary Strip */}
+        <div
+          id="care-decision-metadata"
+          className="flex flex-wrap items-center gap-2 mb-5 text-xs"
+        >
+          <span className="px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-[var(--color-text-secondary)]">
+            Decision: {data.decision_type}
+          </span>
+          {data.policy_applied && (
+            <span className="px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-[var(--color-text-secondary)]">
+              Policy: {data.policy_applied.replace(/_/g, " ")}
+            </span>
+          )}
+          {(data.result_state || data.action_status) && (
+            <span className="px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-[var(--color-text-secondary)]">
+              State: {(data.result_state || data.action_status || "").replace(/_/g, " ")}
+            </span>
+          )}
+          {typeof data.simulated === "boolean" && (
+            <span
+              className={`px-2.5 py-1 rounded-full border ${
+                data.simulated
+                  ? "bg-[var(--color-warning-soft)] border-[var(--color-warning)]/25 text-[var(--color-warning)]"
+                  : "bg-[var(--color-success-soft)] border-[var(--color-success)]/25 text-[var(--color-success)]"
+              }`}
+            >
+              {data.simulated ? "Simulated" : "Live Action"}
+            </span>
+          )}
+          {typeof data.requires_escalation === "boolean" && (
+            <span
+              className={`px-2.5 py-1 rounded-full border ${
+                data.requires_escalation
+                  ? "bg-[var(--color-danger-soft)] border-[var(--color-danger)]/25 text-[var(--color-danger)]"
+                  : "bg-white/[0.04] border-white/[0.08] text-[var(--color-text-secondary)]"
+              }`}
+            >
+              {data.requires_escalation
+                ? "Escalation Required"
+                : "No Escalation"}
+            </span>
+          )}
+          {data.ticket_id && (
+            <span className="px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-[var(--color-text-secondary)] font-mono">
+              {data.ticket_id}
+            </span>
+          )}
         </div>
 
         {/* Reason */}
@@ -324,6 +373,18 @@ export default function DecisionView({ data }: DecisionViewProps) {
           <div className="mb-6 bg-white/[0.02] rounded-xl p-4 border border-white/[0.05]">
             <p className="text-sm text-[var(--color-text-secondary)] leading-relaxed">
               {data.explanation}
+            </p>
+          </div>
+        )}
+
+        {/* Alternatives */}
+        {data.alternatives && (
+          <div className="mb-5 bg-white/[0.02] rounded-xl p-4 border border-white/[0.05]">
+            <p className="text-xs uppercase tracking-wider text-[var(--color-text-muted)] font-medium mb-1">
+              Recommended Alternatives
+            </p>
+            <p className="text-sm text-[var(--color-text-secondary)] leading-relaxed">
+              {data.alternatives}
             </p>
           </div>
         )}

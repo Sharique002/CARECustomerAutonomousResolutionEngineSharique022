@@ -60,11 +60,16 @@ _parsed_origins = (
     else _DEFAULT_CORS_ORIGINS
 )
 _ALLOWED_ORIGINS = _parsed_origins or _DEFAULT_CORS_ORIGINS
+_CORS_ORIGIN_REGEX = (
+    os.environ.get("CARE_CORS_ORIGIN_REGEX", "").strip()
+    or r"^https://([a-z0-9-]+\.)*(anna\.ai|anna\.partners)$"
+)
 _ORDER_ID_PATTERN = re.compile(r"^ORD-\d{3,10}$", re.IGNORECASE)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_ALLOWED_ORIGINS,
+    allow_origin_regex=_CORS_ORIGIN_REGEX,
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],

@@ -405,6 +405,16 @@ def test_server_internal_failure_sanitized_and_cors_restricted(monkeypatch):
     assert allowed_preflight.status_code == 200
     assert allowed_preflight.headers.get("access-control-allow-origin") == "https://care-frontend-five.vercel.app"
 
+    anna_preflight = client.options(
+        "/process",
+        headers={
+            "Origin": "https://apps.anna.partners",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert anna_preflight.status_code == 200
+    assert anna_preflight.headers.get("access-control-allow-origin") == "https://apps.anna.partners"
+
     blocked_preflight = client.options(
         "/process",
         headers={

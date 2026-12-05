@@ -60,9 +60,28 @@ _parsed_origins = (
     else _DEFAULT_CORS_ORIGINS
 )
 _ALLOWED_ORIGINS = _parsed_origins or _DEFAULT_CORS_ORIGINS
-_CORS_ORIGIN_REGEX = (
-    os.environ.get("CARE_CORS_ORIGIN_REGEX", "").strip()
-    or r"^https://([a-z0-9-]+\.)*(anna\.ai|anna\.partners)$"
+_DEFAULT_CORS_ORIGIN_REGEX = (
+    r"^https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*(?:anna\.ai|anna\.partners)$"
+)
+
+
+def _resolve_cors_origin_regex(raw_regex: str) -> str:
+    """Validate optional CARE_CORS_ORIGIN_REGEX while blocking catch-all wildcards."""
+    candidate = raw_regex.strip()
+    if not candidate or "*" == candidate or ".*" in candidate or ".+" in candidate:
+        return _DEFAULT_CORS_ORIGIN_REGEX
+    try:
+        compiled = re.compile(candidate)
+    except re.error:
+        return _DEFAULT_CORS_ORIGIN_REGEX
+    for untrusted in ("https://evil.example.com", "http://evil.example.com", "null", ""):
+        if compiled.match(untrusted):
+            return _DEFAULT_CORS_ORIGIN_REGEX
+    return candidate
+
+
+_CORS_ORIGIN_REGEX = _resolve_cors_origin_regex(
+    os.environ.get("CARE_CORS_ORIGIN_REGEX", "")
 )
 _ORDER_ID_PATTERN = re.compile(r"^ORD-\d{3,10}$", re.IGNORECASE)
 

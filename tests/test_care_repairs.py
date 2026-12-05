@@ -405,24 +405,47 @@ def test_server_internal_failure_sanitized_and_cors_restricted(monkeypatch):
     assert allowed_preflight.status_code == 200
     assert allowed_preflight.headers.get("access-control-allow-origin") == "https://care-frontend-five.vercel.app"
 
-    anna_preflight = client.options(
-        "/process",
-        headers={
-            "Origin": "https://apps.anna.partners",
-            "Access-Control-Request-Method": "POST",
-        },
-    )
-    assert anna_preflight.status_code == 200
-    assert anna_preflight.headers.get("access-control-allow-origin") == "https://apps.anna.partners"
+    for allowed_anna in (
+        "https://anna.ai",
+        "https://anna.partners",
+        "https://apps.anna.partners",
+        "https://studio.app.anna.ai",
+    ):
+        anna_preflight = client.options(
+            "/process",
+            headers={
+                "Origin": allowed_anna,
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+        assert anna_preflight.status_code == 200
+        assert anna_preflight.headers.get("access-control-allow-origin") == allowed_anna
 
-    blocked_preflight = client.options(
-        "/process",
-        headers={
-            "Origin": "https://evil.example.com",
-            "Access-Control-Request-Method": "POST",
-        },
-    )
-    assert "access-control-allow-origin" not in blocked_preflight.headers
+    for blocked_origin in (
+        "https://evil.example.com",
+        "https://fakeanna.ai",
+        "https://evil-anna.partners",
+        "https://anna.ai.evil.com",
+        "https://-bad.anna.ai",
+        "https://bad-.anna.partners",
+        "http://apps.anna.ai",
+        "https://apps.anna.ai:8443",
+        "null",
+        "*",
+    ):
+        blocked_preflight = client.options(
+            "/process",
+            headers={
+                "Origin": blocked_origin,
+                "Access-Control-Request-Method": "POST",
+            },
+        )
+        assert "access-control-allow-origin" not in blocked_preflight.headers, blocked_origin
+
+    # Overly broad or malformed CARE_CORS_ORIGIN_REGEX env overrides must fall back safely
+    assert care_server._resolve_cors_origin_regex(".*") == care_server._DEFAULT_CORS_ORIGIN_REGEX
+    assert care_server._resolve_cors_origin_regex("^https://[a-z.]+$") == care_server._DEFAULT_CORS_ORIGIN_REGEX
+    assert care_server._resolve_cors_origin_regex("[invalid") == care_server._DEFAULT_CORS_ORIGIN_REGEX
 
     # Internal crash must return HTTP 500 with NO stack trace or local file paths
     async def boom(self, ticket):

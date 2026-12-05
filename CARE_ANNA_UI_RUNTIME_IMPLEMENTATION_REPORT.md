@@ -53,7 +53,7 @@ CARE's existing Next.js frontend (`frontend/`) was audited for static export com
 | `anna-ui-bundle/app.json` | Anna app slug/version metadata (`care-customer-support-ui`, `1.0.0`). |
 | `anna-ui-bundle/manifest.json` | Schema 4 manifest with `static-spa`, `entry: "index.html"`, `form_factors: ["desktop", "mobile"]`, `external_origins: ["https://care-api-aytm.onrender.com"]`, `csp_overrides.connect-src: ["https://care-api-aytm.onrender.com"]`. |
 | `anna-ui-bundle/bundle/` | Generated Anna-ready static bundle (`index.html`, `assets/app.css`, `assets/app.js`, `care-bg.jpg`, `care-logo.png`, `favicon.ico`). |
-| `server.py`, `render.yaml`, `tests/test_care_repairs.py` | Added trusted Anna origin regex (`^https://([a-z0-9-]+\.)*(anna\.ai|anna\.partners)$`) and `localhost:5180` / `127.0.0.1:5180` to `CARE_CORS_ORIGINS` plus CORS preflight regression assertion. |
+| `server.py`, `render.yaml`, `tests/test_care_repairs.py` | Added RFC-1123 guarded Anna origin regex (`^https://(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*(?:anna\.ai|anna\.partners)$`), env override wildcard rejection (`_resolve_cors_origin_regex`), and `localhost:5180` / `127.0.0.1:5180` to `CARE_CORS_ORIGINS` plus CORS preflight regression assertions. |
 | `tests/test_anna_ui_bundle.py` | Automated tests verifying manifest schema, relative URLs, zero inline scripts/styles, zero `/_next/`, media presence, Render endpoint, and verified request fields. |
 
 ---

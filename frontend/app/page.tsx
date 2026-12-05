@@ -18,6 +18,7 @@ type AppState = "idle" | "loading" | "result" | "error";
 interface SubmittedPayload {
   text: string;
   email: string;
+  customerId: string;
   orderId: string;
 }
 
@@ -32,6 +33,7 @@ export default function HomePage() {
   const [state, setState] = useState<AppState>("idle");
   const [inputText, setInputText] = useState("");
   const [emailInput, setEmailInput] = useState("");
+  const [customerIdInput, setCustomerIdInput] = useState("");
   const [orderIdInput, setOrderIdInput] = useState("");
   const [result, setResult] = useState<CareResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
@@ -39,6 +41,7 @@ export default function HomePage() {
   const [lastSubmitted, setLastSubmitted] = useState<SubmittedPayload>({
     text: "",
     email: "",
+    customerId: "",
     orderId: "",
   });
 
@@ -55,7 +58,12 @@ export default function HomePage() {
   }, []);
 
   const submitPayload = useCallback(
-    async (text: string, email: string, orderId: string) => {
+    async (
+      text: string,
+      email: string,
+      customerId: string,
+      orderId: string
+    ) => {
       if (activeRequestRef.current) {
         activeRequestRef.current.abort();
       }
@@ -63,14 +71,19 @@ export default function HomePage() {
       activeRequestRef.current = controller;
 
       setState("loading");
-      setLastSubmitted({ text, email, orderId });
+      setLastSubmitted({ text, email, customerId, orderId });
       setResult(null);
       setErrorMessage("");
       setErrorTitle("Unable to complete request");
 
       try {
         const apiResult = await processRequest(
-          { text, email, order_id: orderId },
+          {
+            text,
+            email,
+            customer_id: customerId,
+            order_id: orderId,
+          },
           { signal: controller.signal }
         );
         if (controller.signal.aborted) return;
@@ -121,6 +134,7 @@ export default function HomePage() {
     void submitPayload(
       lastSubmitted.text,
       lastSubmitted.email,
+      lastSubmitted.customerId,
       lastSubmitted.orderId
     );
   }, [lastSubmitted, submitPayload]);
@@ -128,6 +142,7 @@ export default function HomePage() {
   const handleEditRequest = useCallback(() => {
     setInputText(lastSubmitted.text);
     setEmailInput(lastSubmitted.email);
+    setCustomerIdInput(lastSubmitted.customerId);
     setOrderIdInput(lastSubmitted.orderId);
     setErrorMessage("");
     setState("idle");
@@ -275,9 +290,11 @@ export default function HomePage() {
             <ChatInput
               text={inputText}
               email={emailInput}
+              customerId={customerIdInput}
               orderId={orderIdInput}
               onTextChange={setInputText}
               onEmailChange={setEmailInput}
+              onCustomerIdChange={setCustomerIdInput}
               onOrderIdChange={setOrderIdInput}
               onSubmit={submitPayload}
               isLoading={state === "loading"}
@@ -322,6 +339,9 @@ export default function HomePage() {
                         : lastSubmitted.text}
                       &rdquo;
                       {lastSubmitted.email ? ` · ${lastSubmitted.email}` : ""}
+                      {lastSubmitted.customerId
+                        ? ` · ${lastSubmitted.customerId}`
+                        : ""}
                       {lastSubmitted.orderId ? ` · ${lastSubmitted.orderId}` : ""}
                     </p>
                   )}

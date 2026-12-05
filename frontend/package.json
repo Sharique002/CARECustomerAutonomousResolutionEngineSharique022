@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:anna": "node scripts/build-anna-bundle.mjs",
     "start": "next start",
     "lint": "eslint",
     "test": "node --test tests/api.test.ts"

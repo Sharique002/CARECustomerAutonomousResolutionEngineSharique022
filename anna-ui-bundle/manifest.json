@@ -1,0 +1,42 @@
+{
+  "schema": 4,
+  "tags": [
+    "customer-support",
+    "care-engine",
+    "autonomous-resolution"
+  ],
+  "ui": {
+    "form_factors": [
+      "desktop",
+      "mobile"
+    ],
+    "bundle": {
+      "format": "static-spa",
+      "entry": "index.html",
+      "external_origins": [
+        "https://care-api-aytm.onrender.com"
+      ]
+    },
+    "views": [
+      {
+        "name": "main",
+        "title": "CARE — Customer Autonomous Resolution Engine",
+        "default": true,
+        "default_size": {
+          "w": 760,
+          "h": 720
+        },
+        "min_size": {
+          "w": 360,
+          "h": 340
+        }
+      }
+    ],
+    "csp_overrides": {
+      "connect-src": [
+        "https://care-api-aytm.onrender.com"
+      ]
+    },
+    "state_merge": "last_writer_wins"
+  }
+}

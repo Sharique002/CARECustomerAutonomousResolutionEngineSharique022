@@ -3,6 +3,7 @@
 export interface CareRequest {
   text: string;
   email?: string;
+  customer_id?: string;
   order_id?: string;
 }
 
@@ -103,7 +104,19 @@ function isLoopbackHost(hostname: string): boolean {
 }
 
 export function getApiBaseUrl(override?: string): string {
-  const raw = override ?? process.env.NEXT_PUBLIC_API_URL ?? DEFAULT_API_BASE;
+  const runtimeOverride =
+    !override && typeof window !== "undefined"
+      ? (window as { __CARE_API_URL__?: unknown }).__CARE_API_URL__
+      : undefined;
+  const runtimeString =
+    typeof runtimeOverride === "string" && runtimeOverride.trim()
+      ? runtimeOverride
+      : undefined;
+  const raw =
+    override ??
+    runtimeString ??
+    process.env.NEXT_PUBLIC_API_URL ??
+    DEFAULT_API_BASE;
   const trimmed = raw.trim().replace(/\/+$/, "");
   const candidate = trimmed || DEFAULT_API_BASE;
 
@@ -263,6 +276,7 @@ export async function processRequest(
       body: JSON.stringify({
         input: trimmedText,
         email: request.email?.trim() || undefined,
+        customer_id: request.customer_id?.trim() || undefined,
         order_id: request.order_id?.trim() || undefined,
       }),
       signal: controller.signal,

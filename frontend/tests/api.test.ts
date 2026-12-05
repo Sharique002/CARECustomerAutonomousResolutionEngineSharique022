@@ -37,6 +37,7 @@ test("processRequest succeeds and sends input, email, and order_id cleanly", asy
     {
       text: "  What is the current status of my order?  ",
       email: "henry.marsh@email.com",
+      customer_id: "  CUST-1001  ",
       order_id: "ORD-1008",
     },
     { apiBase: "https://care-api-aytm.onrender.com/", fetchFn: mockFetch }
@@ -46,6 +47,7 @@ test("processRequest succeeds and sends input, email, and order_id cleanly", asy
   assert.deepEqual(capturedBody, {
     input: "What is the current status of my order?",
     email: "henry.marsh@email.com",
+    customer_id: "CUST-1001",
     order_id: "ORD-1008",
   });
   assert.equal(result.decision_type, "reply");
